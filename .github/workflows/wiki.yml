@@ -1,0 +1,91 @@
+name: Wiki
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout SHA-256 repository
+        shell: bash
+        run: |
+          git init --object-format=sha256 -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          test "$(git rev-parse --verify FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD -q
+      - name: Validate reproducible wiki generation
+        run: |
+          python3 tools/wiki/render.py "$RUNNER_TEMP/wiki-first"
+          python3 tools/wiki/render.py "$RUNNER_TEMP/wiki-second"
+          diff -r "$RUNNER_TEMP/wiki-first" "$RUNNER_TEMP/wiki-second"
+          test -s "$RUNNER_TEMP/wiki-first/Home.md"
+          test -s "$RUNNER_TEMP/wiki-first/_Sidebar.md"
+          test -s "$RUNNER_TEMP/wiki-first/Catalogue.md"
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: cdefensor-wiki
+      cancel-in-progress: false
+    steps:
+      - name: Checkout SHA-256 repository
+        shell: bash
+        run: |
+          git init --object-format=sha256 -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          test "$(git rev-parse --verify FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD -q
+      - name: Render documentation
+        run: python3 tools/wiki/render.py "$RUNNER_TEMP/wiki-pages"
+      - name: Synchronize managed pages
+        env:
+          WIKI_AUTH: ${{ secrets.WIKI_TOKEN || github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+        shell: bash
+        run: |
+          # Keep authentication out of the remote URL and Git configuration on disk.
+          auth="$(printf 'x-access-token:%s' "$WIKI_AUTH" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          wiki="$RUNNER_TEMP/wiki-repo"
+          git clone -- "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.wiki.git" "$wiki" || {
+            echo "::error::Cannot clone wiki. Initialize Home and check wiki access."
+            exit 1
+          }
+          # Prevent an older queued run from overwriting newer documentation.
+          main_sha="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)"
+          if [ "$main_sha" != "$GITHUB_SHA" ]; then
+            echo "Main changed; a newer run will publish."
+            exit 0
+          fi
+          for page in "$RUNNER_TEMP/wiki-pages/"*.md; do
+            name="$(basename "$page")"
+            cp -T --remove-destination -- "$page" "$wiki/$name"
+            git -C "$wiki" add -- "$name"
+          done
+          git -C "$wiki" diff --cached --check
+          if git -C "$wiki" diff --cached --quiet; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+          git -C "$wiki" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "docs: sync cDefensor wiki"
+          git -C "$wiki" push
