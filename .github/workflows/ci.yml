@@ -73,3 +73,5 @@ jobs:
           go build -mod=readonly -trimpath -o dist/recovery ./cmd/recovery
       - name: Exercise TypeScript and Go boundary
         run: node --test tests/integration/recovery.test.mjs
+      - name: Measure native boundary baseline
+        run: node tests/benchmarks/boundaries.mjs
