@@ -4,6 +4,7 @@ import type { REST } from "discord.js";
 import { isSnowflake as snowflake } from "../identifiers.js";
 import type { ExemptionKind } from "../persistence/storage.js";
 type Role = { id: string; position: number; permissions: bigint };
+export type ChannelPermissionSubject = { permissions: bigint; roleIds: readonly string[] };
 type Tier = "OWNER" | "ADMIN" | "MANAGER";
 type TimeoutCheck = "HIERARCHY" | "CALLER_PERMISSION" | "BOT_PERMISSION" | "TARGET_ADMIN" | "TRUSTED" | "PREREQUISITES_MET";
 type Access = { tier: Tier; hierarchy: "BELOW" | "BLOCKED"; timeout?: TimeoutCheck } | { tier: "DENIED" };
@@ -61,7 +62,7 @@ function memberFrom(value: unknown, id: string, guildId: string, roles: Map<stri
 export async function inspectMemberAccess(
   rest: REST, guildId: string, actorId: string, targetId: string, botId: string, signal: AbortSignal,
   timeoutExempt?: (roleIds: readonly string[], target: unknown) => boolean,
-  checkRestriction?: (roleIds: readonly string[], administrator: boolean, manageRoles: boolean) => void,
+  checkRestriction?: (target: ChannelPermissionSubject, bot: ChannelPermissionSubject) => void,
 ): Promise<Access> {
   if (![guildId, actorId, targetId, botId].every(snowflake)) throw new Error("INVALID_ACCESS_CONTEXT");
   signal.throwIfAborted();
@@ -94,8 +95,7 @@ export async function inspectMemberAccess(
   const belowActor = tier === "OWNER" || higher(actor.highest, target.highest, guildId);
   const hierarchy = belowActor && higher(bot.highest, target.highest, guildId) ? "BELOW" : "BLOCKED";
   if (checkRestriction && tier === "OWNER" && hierarchy === "BELOW") {
-    checkRestriction(target.roleIds, (target.permissions & PermissionFlagsBits.Administrator) !== 0n,
-      (bot.permissions & (PermissionFlagsBits.ManageRoles | PermissionFlagsBits.Administrator)) !== 0n);
+    checkRestriction(target, bot);
   }
   if (!timeoutExempt) return { tier, hierarchy };
   const moderate = PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.Administrator;

@@ -46,20 +46,21 @@ test("foreign channels, invalid overwrites and oversized responses fail closed",
   ]) assert.throws(() => previewSendRestriction(raw, guild, channel, member), { message: "INVALID_QUARANTINE_CONTEXT" });
 });
 
-function fixture({ rows = [], changed = false, transferred = false, cancel = false } = {}) {
+function fixture({ rows = [], changed = false, transferred = false, cancel = false, secondRows, targetRoles = [], extraRoles = [], everyonePermissions = "3072", botPermissions = "268435456" } = {}) {
   const calls = [], controller = new AbortController();
   let guildReads = 0, channelReads = 0;
   const rest = { async get(path, { signal }) {
     signal.throwIfAborted();
     calls.push(path);
     if (path === "/guilds/" + guild) return { id: guild, owner_id: transferred && ++guildReads === 3 ? "99" : owner };
-    if (path.endsWith("/roles")) return [{ id: guild, position: 0, permissions: "0" }, { id: "100", position: 3, permissions: "268435456" }];
+    if (path.endsWith("/roles")) return [{ id: guild, position: 0, permissions: everyonePermissions }, { id: "100", position: 3, permissions: botPermissions }, ...extraRoles];
     if (path.endsWith("/" + owner)) return { user: { id: owner }, roles: [] };
     if (path.endsWith("/" + bot)) return { user: { id: bot }, roles: ["100"] };
-    if (path.endsWith("/" + member)) return { user: { id: member }, roles: [] };
+    if (path.endsWith("/" + member)) return { user: { id: member }, roles: targetRoles };
     if (path === "/channels/" + channel) {
       if (cancel) controller.abort();
-      return channelData(changed && ++channelReads === 2 ? [overwrite(64, 0)] : rows);
+      channelReads++;
+      return channelData(channelReads === 2 && secondRows ? secondRows : changed && channelReads === 2 ? [overwrite(64, 0)] : rows);
     }
     throw Error("unexpected route");
   } };
@@ -163,7 +164,7 @@ test("v7 migration preserves guild policy and creates empty plan table", t => {
 });
 
 async function operate(s, operation, id, rows = [], actor = owner, patch = {}) {
-  const f = fixture({ rows }), replies = [];
+  const f = fixture({ rows, ...patch }), replies = [];
   const rest = { async get(path, options) {
     const value = await f.rest.get(path, options);
     if (path.endsWith("/roles")) {
@@ -206,4 +207,60 @@ test("save refuses trusted target, administrator, missing ManageRoles or non-own
   assert.match(await operate(s, "save", null, [], owner, { noManage: true }), /refusé/);
   assert.match(await operate(s, "save", null, [], "99"), /refusé/);
   assert.match(await operate(s, "save", null), /Plan local enregistré/);
+});
+
+const rule = (id, type, allow, deny) => overwrite(allow, deny, { id, type });
+const roleA = "101", roleB = "102";
+const extraRoles = [{ id: roleA, position: 1, permissions: "0" }, { id: roleB, position: 2, permissions: "0" }];
+
+test("channel overwrite precedence is everyone, aggregate roles, then member", async () => {
+  const rows = [rule(guild, 0, 0, send), rule(roleA, 0, 0, send), rule(roleB, 0, send, 0)];
+  const f = fixture({ rows, extraRoles, targetRoles: [roleA, roleB] });
+  const result = await f.run();
+  assert.equal(result.targetCanSend, true);
+  assert.equal(result.targetCanSendAfter, false);
+  assert.equal((await fixture({ rows: [...rows, overwrite(0, send)], extraRoles, targetRoles: [roleA, roleB] }).run()).targetCanSend, false);
+  assert.equal((await fixture({ rows: [rule(guild, 0, 0, send), overwrite(send, 0)] }).run()).targetCanSend, true);
+});
+
+test("view channel denial and administrator bypass are reflected in the diagnostic", async () => {
+  const invisible = await fixture({ rows: [overwrite(0, 1024)] }).run();
+  assert.equal(invisible.targetCanSend, false);
+  assert.equal(invisible.targetCanSendAfter, false);
+  const admin = await fixture({ everyonePermissions: "8" }).run();
+  assert.equal(admin.targetCanSend, true);
+  assert.equal(admin.targetCanSendAfter, true);
+  const channelAdmin = await fixture({ rows: [overwrite(8, 0)] }).run();
+  // Channel overwrites cannot confer the guild Administrator bypass.
+  assert.equal(channelAdmin.targetCanSendAfter, false);
+});
+
+test("bot must see channel, retain ManageRoles and possess submitted/restored bits", async () => {
+  assert.equal((await fixture().run()).botCanEdit, true);
+  for (const rows of [[rule(bot, 1, 0, 1024)], [rule("100", 0, 0, 268435456)], [overwrite(high, 0)]]) {
+    assert.equal((await fixture({ rows }).run()).botCanEdit, false);
+  }
+  assert.equal((await fixture({ botPermissions: "8", rows: [rule(bot, 1, 0, 1024)] }).run()).botCanEdit, true);
+});
+
+test("changed relevant channel permissions during two reads reject the preview", async () => {
+  await assert.rejects(fixture({ secondRows: [rule(guild, 0, 0, send)] }).run(),
+    { message: "QUARANTINE_CONTEXT_CHANGED" });
+  await assert.rejects(fixture({ secondRows: [rule(bot, 1, 0, 268435456)] }).run(),
+    { message: "QUARANTINE_CONTEXT_CHANGED" });
+  await assert.rejects(fixture({ rows: [rule(roleA, 1, 0, send)], extraRoles, targetRoles: [roleA] }).run(),
+    { message: "INVALID_QUARANTINE_CONTEXT" });
+});
+
+test("saving requires an actual channel-permission reduction and bot prerequisites", async t => {
+  const s = local(t);
+  for (const rows of [[rule(guild, 0, 0, send)], [overwrite(0, 1024)], [rule(bot, 1, 0, 268435456)], [overwrite(high, 0)]]) {
+    assert.match(await operate(s, "save", null, rows), /refusé/);
+  }
+  s.storage().setExemption(guild, "role", roleA, true);
+  assert.match(await operate(s, "save", null, [], owner, { extraRoles, targetRoles: [roleA] }), /refusé/);
+  s.storage().setExemption(guild, "role", roleA, false);
+  const saved = await operate(s, "save", null, [], owner, { extraRoles, targetRoles: [roleA] });
+  assert.match(saved, /Plan local enregistré/);
+  assert.match(saved, /avant\/après: Oui \/ Non/);
 });
