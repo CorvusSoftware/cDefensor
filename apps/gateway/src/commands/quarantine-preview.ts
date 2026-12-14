@@ -54,7 +54,10 @@ export async function handleQuarantinePreview(interaction: ChatInputCommandInter
       bounded.throwIfAborted();
       if (!current()) return;
       if (operation === "save" && (!plan.targetCanSend || plan.targetCanSendAfter)) throw new Error("QUARANTINE_DENIED");
-      const saved = operation === "save" ? storage.saveQuarantinePlan(guildId, channel, member, actor, plan.before) : null;
+      const saved = operation === "save" ? storage.saveQuarantinePlan(guildId, channel, member, actor, plan.before,
+        Date.now(), plan.joinedAt && plan.rootChannel ? {
+          joined_at: plan.joinedAt, policy_revision: storage.getMemberPolicy(guildId).policy_revision,
+        } : undefined) : null;
       const mask = (value: { allow: string; deny: string }) => "allow=" + value.allow + ", deny=" + value.deny;
       content = [
         ...(saved ? [language.saved + ": " + saved.plan_id] : []),

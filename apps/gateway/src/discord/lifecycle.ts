@@ -6,6 +6,7 @@ import { handlePolicy } from "../commands/policy.js";
 import { handleIncidents } from "../commands/incidents.js";
 import { handleManualTimeout } from "../commands/manual-timeout.js";
 import { handleQuarantinePreview } from "../commands/quarantine-preview.js";
+import { handleQuarantineAction } from "../commands/quarantine-action.js";
 import { normalizeMemberJoined } from "./member-joined.js";
 import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
@@ -14,7 +15,7 @@ import { openStorage } from "../persistence/storage.js";
 
 export function createGatewayClient(): Client {
   return new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers], shards: [0], shardCount: 1,
-    rest: { retries: 0, rejectOnRateLimit: (data) => data.method.toUpperCase() === "PATCH" } });
+    rest: { retries: 0, rejectOnRateLimit: (data) => ["PATCH", "PUT", "DELETE"].includes(data.method.toUpperCase()) } });
 }
 
 type Health = "STARTING" | "READY" | "DEGRADED" | "STOPPING" | "STOPPED";
@@ -139,7 +140,7 @@ export async function runGateway(
   }
   function interactionCreated(interaction: Interaction): void {
     if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
-        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview"].includes(interaction.commandName) || !interaction.guildId) return;
+        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview", "cdefensor-quarantine"].includes(interaction.commandName) || !interaction.guildId) return;
     const guildId = interaction.guildId;
     const current = () => !stopping && health === "READY" && client.isReady() &&
       client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
@@ -155,7 +156,9 @@ export async function runGateway(
             handleIncidents(interaction, storage, controller.signal, current) :
             interaction.commandName === "cdefensor-timeout" ?
               handleManualTimeout(interaction, storage, config.manualTimeoutGuild, controller.signal, current) :
-              handleQuarantinePreview(interaction, storage, controller.signal, current);
+              interaction.commandName === "cdefensor-quarantine-preview" ?
+                handleQuarantinePreview(interaction, storage, controller.signal, current) :
+                handleQuarantineAction(interaction, storage, config.manualQuarantineGuild, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })
       .finally(() => { accessTask = undefined; accessAbort = undefined; });
@@ -178,7 +181,7 @@ export async function runGateway(
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
     retentionTimer = setInterval(() => {
-      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); storage.purgeQuarantinePlans(); }
+      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); storage.purgeQuarantinePlans(); storage.purgeQuarantineActions(); }
       catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
     }, 60_000);
     if (signal.aborted) stop(null);

@@ -16,5 +16,7 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv) {
   }
   const manualTimeoutGuild = env.CDEFENSOR_MANUAL_TIMEOUT_GUILD;
   if (manualTimeoutGuild !== undefined && !isSnowflake(manualTimeoutGuild)) throw new Error("INVALID_TIMEOUT_GUILD");
-  return { token, dataDirectory: validateDataDirectory(env.CDEFENSOR_DATA_DIR ?? "/data"), manualTimeoutGuild };
+  const manualQuarantineGuild = env.CDEFENSOR_MANUAL_QUARANTINE_GUILD;
+  if (manualQuarantineGuild !== undefined && !isSnowflake(manualQuarantineGuild)) throw new Error("INVALID_QUARANTINE_GUILD");
+  return { token, dataDirectory: validateDataDirectory(env.CDEFENSOR_DATA_DIR ?? "/data"), manualTimeoutGuild, manualQuarantineGuild };
 }

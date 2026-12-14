@@ -98,7 +98,7 @@ function assess(raw: unknown, guildId: string, channelId: string, memberId: stri
   // and ManageRoles. Do not rely on the API's parent-channel/overwrite exceptions.
   const botCanEdit = has(bot.permissions, touched | PermissionFlagsBits.ManageRoles) &&
     has(botChannel, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageRoles);
-  return { ...plan, targetCanSend: has(before, viewSend), targetCanSendAfter: has(after, viewSend), botCanEdit };
+  return { ...plan, rootChannel: record(raw) && raw.parent_id === null, targetCanSend: has(before, viewSend), targetCanSendAfter: has(after, viewSend), botCanEdit };
 }
 
 export async function inspectQuarantinePreview(rest: REST, guildId: string, channelId: string,
@@ -106,20 +106,24 @@ export async function inspectQuarantinePreview(rest: REST, guildId: string, chan
   checkTarget?: (roleIds: readonly string[], administrator: boolean, manageRoles: boolean) => void) {
   if (![guildId, channelId, memberId, actorId, botId].every(isSnowflake)) throw new Error("INVALID_QUARANTINE_CONTEXT");
   if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
-  let subjects: { target: ChannelPermissionSubject; bot: ChannelPermissionSubject } | undefined;
+  let subjects: { target: ChannelPermissionSubject; bot: ChannelPermissionSubject; joinedAt: string | null } | undefined;
   const access = await inspectMemberAccess(rest, guildId, actorId, memberId, botId, signal, undefined,
-    (target, bot) => { subjects = { target, bot }; });
+    (target, bot, rawTarget) => {
+      const joined = record(rawTarget) && typeof rawTarget.joined_at === "string" ? Date.parse(rawTarget.joined_at) : NaN;
+      subjects = { target, bot, joinedAt: Number.isFinite(joined) ? new Date(joined).toISOString() : null };
+    });
   if (access.tier !== "OWNER" || access.hierarchy !== "BELOW" || !subjects) throw new Error("QUARANTINE_DENIED");
   const first = assess(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId, botId, subjects.target, subjects.bot);
   const second = assess(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId, botId, subjects.target, subjects.bot);
   if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
   signal.throwIfAborted();
   if (!sameOverwrite(first.before, second.before) || first.targetCanSend !== second.targetCanSend ||
-      first.targetCanSendAfter !== second.targetCanSendAfter || first.botCanEdit !== second.botCanEdit) {
+      first.targetCanSendAfter !== second.targetCanSendAfter || first.botCanEdit !== second.botCanEdit ||
+      first.rootChannel !== second.rootChannel) {
     throw new Error("QUARANTINE_CONTEXT_CHANGED");
   }
   checkTarget?.(subjects.target.roleIds, has(subjects.target.permissions, PermissionFlagsBits.Administrator), second.botCanEdit);
-  return second;
+  return { ...second, joinedAt: subjects.joinedAt };
 }
 
 export function sameOverwrite(left: Overwrite, right: Overwrite): boolean {

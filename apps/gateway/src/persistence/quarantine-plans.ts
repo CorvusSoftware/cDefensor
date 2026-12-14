@@ -25,7 +25,9 @@ function decode(row: Record<string, unknown> | undefined) {
     throw new Error("QUARANTINE_PLAN_UNAVAILABLE");
   }
   return { plan_id: row.plan_id, guild_id: row.guild_id, channel_id: row.channel_id,
-    member_id: row.member_id, prepared_by: row.prepared_by, created_ms: row.created_ms, ...plan };
+    member_id: row.member_id, prepared_by: row.prepared_by, created_ms: row.created_ms,
+    joined_at: typeof row.joined_at === "string" ? row.joined_at : null,
+    policy_revision: typeof row.policy_revision === "number" ? row.policy_revision : null, ...plan };
 }
 
 export function quarantinePlans(db: DatabaseSync) {
@@ -34,8 +36,8 @@ export function quarantinePlans(db: DatabaseSync) {
   const byTarget = db.prepare("SELECT * FROM quarantine_plans WHERE guild_id = ? AND channel_id = ? AND member_id = ?");
   const insert = db.prepare(`
     INSERT INTO quarantine_plans (plan_id, guild_id, channel_id, member_id, prepared_by, created_ms,
-      before_allow, before_deny, planned_allow, planned_deny)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      before_allow, before_deny, planned_allow, planned_deny, joined_at, policy_revision)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE (SELECT count(*) FROM quarantine_plans WHERE guild_id = ?) < 32
       AND (SELECT count(*) FROM quarantine_plans) < 1000
   `);
@@ -49,22 +51,26 @@ export function quarantinePlans(db: DatabaseSync) {
   return {
     purgeQuarantinePlans, getQuarantinePlan,
     saveQuarantinePlan(guildId: string, channelId: string, memberId: string, actorId: string,
-      before: Overwrite, now = Date.now()) {
+      before: Overwrite, now = Date.now(), context?: { joined_at: string; policy_revision: number }) {
       if (![guildId, channelId, memberId, actorId].every(isSnowflake)) throw new Error("QUARANTINE_PLAN_UNAVAILABLE");
+      if (context && (context.joined_at.length !== 24 || !Number.isFinite(Date.parse(context.joined_at)) ||
+          new Date(context.joined_at).toISOString() !== context.joined_at ||
+          !Number.isSafeInteger(context.policy_revision) || context.policy_revision < 1)) throw new Error("QUARANTINE_PLAN_UNAVAILABLE");
       const plan = planSendRestriction(before);
       if (!plan.changed) throw new Error("QUARANTINE_PLAN_UNAVAILABLE");
       purgeQuarantinePlans(now);
       const old = byTarget.get(guildId, channelId, memberId);
       if (old) {
         const saved = decode(old);
-        if (saved.created_ms > now || saved.prepared_by !== actorId || !sameOverwrite(saved.before, before)) {
+        if (saved.created_ms > now || saved.prepared_by !== actorId || !sameOverwrite(saved.before, before) ||
+            saved.joined_at !== (context?.joined_at ?? null) || saved.policy_revision !== (context?.policy_revision ?? null)) {
           throw new Error("QUARANTINE_PLAN_CONFLICT");
         }
         return saved;
       }
       const id = randomUUID();
       if (insert.run(id, guildId, channelId, memberId, actorId, now, before?.allow ?? null, before?.deny ?? null,
-        plan.planned.allow, plan.planned.deny, guildId).changes !== 1) throw new Error("QUARANTINE_PLAN_CAPACITY");
+        plan.planned.allow, plan.planned.deny, context?.joined_at ?? null, context?.policy_revision ?? null, guildId).changes !== 1) throw new Error("QUARANTINE_PLAN_CAPACITY");
       return getQuarantinePlan(guildId, id, now);
     },
     discardQuarantinePlan(guildId: string, id: string, now = Date.now()): void {
