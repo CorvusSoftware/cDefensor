@@ -107,7 +107,7 @@ test("invalid native response or policy change rolls back the entire observation
     () => "review",
     () => { storage.setMemberPolicy(guild, 2, "disabled", 2, 60); return true; },
   ]) {
-    assert.throws(() => storage.recordMemberObservation(crossing, { ...guard, proposeRaidReview: proposal }, now));
+    assert.throws(() => storage.recordMemberObservation(crossing, { proposeRaidReview: proposal, classifyRaidReview: (...args) => guard.classifyRaidReview(...args) }, now));
     assert.deepEqual(inspect(directory), { events: 1, incidents: [] });
     assert.equal(storage.getMemberPolicy(guild).policy_revision, 2);
   }
@@ -150,7 +150,7 @@ test("invalid severity or changed policy during classification rolls back the so
     () => { throw Error("synthetic native failure"); },
     () => { storage.setMemberPolicy(guild, 2, "disabled", 2, 60); return "moderate"; },
   ]) {
-    assert.throws(() => storage.recordMemberObservation(crossing, { ...guard, classifyRaidReview }, now));
+    assert.throws(() => storage.recordMemberObservation(crossing, { proposeRaidReview: (...args) => guard.proposeRaidReview(...args), classifyRaidReview }, now));
     assert.deepEqual(inspect(directory), { events: 1, incidents: [] });
     assert.equal(storage.getMemberPolicy(guild).policy_revision, 2);
   }

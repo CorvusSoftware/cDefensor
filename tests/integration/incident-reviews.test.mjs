@@ -27,7 +27,7 @@ function setup(t, botSource = false) {
       const event = randomUUID(), incident = randomUUID();
       ids.push(incident);
       db.prepare("INSERT INTO member_events VALUES (?, ?, '42', ?, ?, 1)").run(event, id, new Date(now - (botSource ? 120000 : 1000)).toISOString(), Number(botSource));
-      db.prepare("INSERT INTO member_observations VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60)")
+      db.prepare("INSERT INTO member_observations (incident_id, decision_id, event_id, decided_at, recommendation, reason_code, observed_members, join_threshold, window_seconds) VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60)")
         .run(incident, randomUUID(), event, new Date(now).toISOString());
     }
   } finally { db.close(); }

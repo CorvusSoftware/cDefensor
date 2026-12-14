@@ -86,8 +86,8 @@ export function incidentReviews(db: DatabaseSync) {
         }
         return { incident_id: row.incident_id, decided_at: row.decided_at,
           observed_members: row.observed_members, join_threshold: row.join_threshold, window_seconds: row.window_seconds,
-          reason_code: row.reason_code as "RAID_THRESHOLD_EXCEEDED",
-          severity: row.severity as "unclassified" | "moderate" | "elevated",
+          reason_code: "RAID_THRESHOLD_EXCEEDED" as const,
+          severity: row.severity === "elevated" ? "elevated" as const : row.severity === "moderate" ? "moderate" as const : "unclassified" as const,
           review: row.action_id === null ? null : result(row) };
       });
     },
