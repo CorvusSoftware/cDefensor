@@ -7,7 +7,16 @@ import { isSnowflake } from "../identifiers.js";
 const MIGRATIONS = [
   new URL("../../../../database/migrations/001_guilds.sql", import.meta.url),
   new URL("../../../../database/migrations/002_guild_exemptions.sql", import.meta.url),
+  new URL("../../../../database/migrations/003_member_policies.sql", import.meta.url),
 ];
+type RaidMode = "disabled" | "observe";
+function isRaidMode(value: unknown): value is RaidMode {
+  return value === "disabled" || value === "observe";
+}
+function integerIn(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
 export type ExemptionKind = "member" | "role" | "channel";
 export function isExemptionKind(value: unknown): value is ExemptionKind {
   return value === "member" || value === "role" || value === "channel";
@@ -63,7 +72,7 @@ function openGuildStorage(directory: string) {
         if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) {
           throw new Error("UNRECOGNIZED_DATABASE");
         }
-      } else if (version !== 1 && version !== 2) {
+      } else if (version !== 1 && version !== 2 && version !== 3) {
         throw new Error("UNSUPPORTED_SCHEMA_VERSION");
       }
       // Only fixed versioned files are executed, in one transaction.
@@ -72,8 +81,11 @@ function openGuildStorage(directory: string) {
         if (!migration) throw new Error("UNSUPPORTED_SCHEMA_VERSION");
         db.exec(readFileSync(migration, "utf8"));
       }
-      db.exec("PRAGMA user_version = 2");
+      db.exec("PRAGMA user_version = 3");
       if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("STORAGE_INTEGRITY_FAILED");
+      if (db.prepare("SELECT 1 FROM guilds LEFT JOIN member_policies USING (guild_id) WHERE policy_revision IS NULL LIMIT 1").get()) {
+        throw new Error("STORAGE_INTEGRITY_FAILED");
+      }
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
@@ -94,7 +106,44 @@ function openGuildStorage(directory: string) {
         throw new Error("INVALID_EXEMPTION_KEY");
       }
     }
+    const readPolicy = db.prepare("SELECT * FROM member_policies WHERE guild_id = ?");
+    const updatePolicy = db.prepare(`
+      UPDATE member_policies
+      SET raid_mode = ?, join_threshold = ?, window_seconds = ?, policy_revision = policy_revision + 1
+      WHERE guild_id = ? AND policy_revision = ? AND policy_revision < 9007199254740991
+      RETURNING *
+    `);
+    function decodePolicy(guildId: string, row: Record<string, unknown> | undefined) {
+      if (!row || row.guild_id !== guildId || !isRaidMode(row.raid_mode) ||
+          !integerIn(row.policy_revision, 1, Number.MAX_SAFE_INTEGER) ||
+          !integerIn(row.join_threshold, 2, 10000) || !integerIn(row.window_seconds, 1, 3600)) {
+        throw new Error("POLICY_UNAVAILABLE");
+      }
+      return {
+        schema_version: 1 as const, guild_id: guildId, policy_revision: row.policy_revision,
+        raid_mode: row.raid_mode, join_threshold: row.join_threshold, window_seconds: row.window_seconds,
+      };
+    }
+    function getMemberPolicy(guildId: string) {
+      if (!isSnowflake(guildId) || !find.get(guildId)) throw new Error("INVALID_GUILD_ID");
+      return decodePolicy(guildId, readPolicy.get(guildId));
+    }
     return {
+      getMemberPolicy,
+      setMemberPolicy(guildId: string, expectedRevision: number, mode: string, threshold: number, window: number) {
+        if (!isSnowflake(guildId) || !integerIn(expectedRevision, 1, Number.MAX_SAFE_INTEGER) ||
+            !isRaidMode(mode) || !integerIn(threshold, 2, 10000) || !integerIn(window, 1, 3600)) {
+          throw new Error("INVALID_MEMBER_POLICY");
+        }
+        // Compare and increment in the same SQL statement; stale writers cannot overwrite.
+        const row = updatePolicy.get(mode, threshold, window, guildId, expectedRevision);
+        if (!row) {
+          const current = getMemberPolicy(guildId);
+          if (current.policy_revision === Number.MAX_SAFE_INTEGER) throw new Error("POLICY_REVISION_EXHAUSTED");
+          throw new Error("POLICY_REVISION_CONFLICT");
+        }
+        return decodePolicy(guildId, row);
+      },
       hasExemption(guildId: string, kind: ExemptionKind, id: string): boolean {
         checkExemptionKey(guildId, kind, id);
         return exemption.get(guildId, kind, id) !== undefined;

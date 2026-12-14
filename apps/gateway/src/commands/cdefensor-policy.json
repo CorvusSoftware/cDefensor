@@ -1,0 +1,106 @@
+{
+  "name": "cdefensor-policy",
+  "description": "View or configure the member security policy",
+  "description_localizations": {
+    "fr": "Consulter ou configurer la politique de sécurité des membres",
+    "de": "Mitgliedersicherheitsrichtlinie anzeigen oder konfigurieren"
+  },
+  "type": 1,
+  "default_member_permissions": "8",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 3,
+      "name": "operation",
+      "description": "Read current policy or update all settings",
+      "description_localizations": {
+        "fr": "Consulter ou modifier tous les paramètres",
+        "de": "Richtlinie lesen oder alle Einstellungen ändern"
+      },
+      "required": true,
+      "choices": [
+        {
+          "name": "Status",
+          "value": "status",
+          "name_localizations": {
+            "fr": "État",
+            "de": "Status"
+          }
+        },
+        {
+          "name": "Set",
+          "value": "set",
+          "name_localizations": {
+            "fr": "Modifier",
+            "de": "Ändern"
+          }
+        }
+      ]
+    },
+    {
+      "type": 4,
+      "name": "revision",
+      "description": "Expected current revision (required for set)",
+      "description_localizations": {
+        "fr": "Révision actuelle attendue (obligatoire pour modifier)",
+        "de": "Erwartete aktuelle Revision (bei Änderung erforderlich)"
+      },
+      "min_value": 1,
+      "max_value": 9007199254740991
+    },
+    {
+      "type": 3,
+      "name": "mode",
+      "description": "Raid mode (required for set)",
+      "description_localizations": {
+        "fr": "Mode raid (obligatoire pour modifier)",
+        "de": "Raid-Modus (bei Änderung erforderlich)"
+      },
+      "choices": [
+        {
+          "name": "Disabled",
+          "value": "disabled",
+          "name_localizations": {
+            "fr": "Désactivé",
+            "de": "Deaktiviert"
+          }
+        },
+        {
+          "name": "Observe",
+          "value": "observe",
+          "name_localizations": {
+            "fr": "Observation",
+            "de": "Beobachtung"
+          }
+        }
+      ]
+    },
+    {
+      "type": 4,
+      "name": "threshold",
+      "description": "Join threshold (required for set)",
+      "description_localizations": {
+        "fr": "Seuil d'arrivées (obligatoire pour modifier)",
+        "de": "Beitrittsschwelle (bei Änderung erforderlich)"
+      },
+      "min_value": 2,
+      "max_value": 10000
+    },
+    {
+      "type": 4,
+      "name": "window",
+      "description": "Window in seconds (required for set)",
+      "description_localizations": {
+        "fr": "Fenêtre en secondes (obligatoire pour modifier)",
+        "de": "Zeitfenster in Sekunden (bei Änderung erforderlich)"
+      },
+      "min_value": 1,
+      "max_value": 3600
+    }
+  ]
+}
