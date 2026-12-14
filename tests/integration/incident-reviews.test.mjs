@@ -10,7 +10,7 @@ import { handleIncidents } from "../../apps/gateway/dist/commands/incidents.js";
 
 const guild = "9007199254740993", other = "9007199254740994", owner = "10";
 const now = Date.now();
-function setup(t) {
+function setup(t, botSource = false) {
   const directory = mkdtempSync(join(tmpdir(), "cdefensor-review-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   // Construct a v5 database with an existing review proposal; no retroactive action.
@@ -26,7 +26,7 @@ function setup(t) {
       db.prepare("INSERT INTO guilds VALUES (?)").run(id);
       const event = randomUUID(), incident = randomUUID();
       ids.push(incident);
-      db.prepare("INSERT INTO member_events VALUES (?, ?, '42', ?, 0, 1)").run(event, id, new Date(now - 1000).toISOString());
+      db.prepare("INSERT INTO member_events VALUES (?, ?, '42', ?, ?, 1)").run(event, id, new Date(now - (botSource ? 120000 : 1000)).toISOString(), Number(botSource));
       db.prepare("INSERT INTO member_observations VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60)")
         .run(incident, randomUUID(), event, new Date(now).toISOString());
     }
@@ -144,4 +144,45 @@ test("non-owner, cross-guild response, REST failure and cancellation cannot crea
   const prepared = storage.prepareIncidentReview(guild, incident, owner, now);
   await command(storage, { operation: "confirm", id: prepared.action_id, actor: "11" }).run();
   assert.equal(rows(directory)[0].status, "pending");
+});
+
+test("incident audit reads only the source guild, rechecks owner and persists no actor", async (t) => {
+  const { directory, storage, incident, foreign } = setup(t, true);
+  const calls = [], replies = [];
+  const time = now - 120000;
+  const auditId = String((BigInt(time) - 1420070400000n) << 22n);
+  async function run(id, owners = [owner, owner], cancel = false) {
+    calls.length = 0;
+    replies.length = 0;
+    let reads = 0;
+    const controller = new AbortController();
+    const interaction = {
+      inGuild: () => true, guildId: guild, user: { id: owner }, locale: "fr",
+      client: { user: { id: "13" }, rest: { async get(path, { signal }) {
+        calls.push(path);
+        signal.throwIfAborted();
+        if (path === "/guilds/" + guild) return { id: guild, owner_id: owners[Math.min(reads++, owners.length - 1)] };
+        assert.equal(path, "/guilds/" + guild + "/audit-logs");
+        if (cancel) controller.abort();
+        return { audit_log_entries: [{ id: auditId, action_type: 28, target_id: "42", user_id: "11" }] };
+      } } },
+      options: { getString: (name) => ({ operation: "audit", id })[name] },
+      deferReply: async (value) => replies.push(value),
+      editReply: async (value) => replies.push(value),
+    };
+    await handleIncidents(interaction, storage, controller.signal, () => true);
+  }
+  await run(incident);
+  assert.match(replies[1].content, /ID acteur: 11/);
+  assert.match(replies[1].content, /aucune preuve/);
+  assert.deepEqual(calls, ["/guilds/" + guild, "/guilds/" + guild + "/audit-logs", "/guilds/" + guild]);
+  await run(incident, [owner, "12"]);
+  assert.match(replies[1].content, /Seul le propriétaire/);
+  assert.doesNotMatch(replies[1].content, /11/);
+  await run(foreign);
+  assert.deepEqual(calls, ["/guilds/" + guild]);
+  assert.match(replies[1].content, /Revue indisponible/);
+  await run(incident, [owner, owner], true);
+  assert.equal(replies.length, 1);
+  assert.deepEqual(rows(directory), []);
 });

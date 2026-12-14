@@ -13,6 +13,10 @@ export function incidentReviews(db: DatabaseSync) {
     WHERE e.guild_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
     ORDER BY o.decided_at DESC, o.incident_id DESC LIMIT 5
   `);
+  const source = db.prepare(`
+    SELECT e.member_id, e.occurred_at, e.is_bot FROM member_observations o JOIN member_events e USING (event_id)
+    WHERE e.guild_id = ? AND o.incident_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
+  `);
   const byIncident = db.prepare(`
     SELECT r.action_id, r.status FROM incident_reviews r
     JOIN member_observations o USING (incident_id) JOIN member_events e USING (event_id)
@@ -57,6 +61,14 @@ export function incidentReviews(db: DatabaseSync) {
     return { action_id: row.action_id, status: row.status };
   }
   return {
+    getIncidentSource(guildId: string, incidentId: string, now = Date.now()) {
+      if (!isSnowflake(guildId) || !isUuidV4(incidentId)) throw new Error("INVALID_REVIEW_CONTEXT");
+      const { start, end } = clock(now);
+      const row = source.get(guildId, incidentId, start, end);
+      if (!row || !isSnowflake(row.member_id) || typeof row.occurred_at !== "string" ||
+          (row.is_bot !== 0 && row.is_bot !== 1)) throw new Error("REVIEW_UNAVAILABLE");
+      return { member_id: row.member_id, occurred_at: row.occurred_at, is_bot: row.is_bot === 1 };
+    },
     listIncidentReviews(guildId: string, now = Date.now()) {
       if (!isSnowflake(guildId)) throw new Error("INVALID_REVIEW_CONTEXT");
       const { start, end } = clock(now);
