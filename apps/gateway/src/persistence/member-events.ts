@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { normalizeMemberJoined } from "../discord/member-joined.js";
 import { isSnowflake } from "../identifiers.js";
+import type { Guard } from "../orchestration/guard.js";
 
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -8,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 // Only the gateway owns this database and calls this journal synchronously.
 export function memberEventJournal(
   db: DatabaseSync,
-  getPolicy: (guildId: string) => { raid_mode: "disabled" | "observe"; policy_revision: number },
+  getPolicy: (guildId: string) => { raid_mode: "disabled" | "observe"; policy_revision: number; join_threshold: number; window_seconds: number },
 ) {
   const prune = db.prepare("DELETE FROM member_events WHERE occurred_at <= ?");
   const find = db.prepare("SELECT event_id, is_bot FROM member_events WHERE guild_id = ? AND member_id = ? AND occurred_at = ?");
@@ -17,6 +19,18 @@ export function memberEventJournal(
     SELECT ?, ?, ?, ?, ?, ?
     WHERE (SELECT count(*) FROM member_events WHERE guild_id = ?) < 10000
       AND (SELECT count(*) FROM member_events) < 100000
+  `);
+  const evidence = db.prepare(`
+    SELECT count(DISTINCT CASE WHEN event_id <> ? THEN member_id END) AS before_count,
+           count(DISTINCT member_id) AS after_count
+    FROM member_events
+    WHERE guild_id = ? AND policy_revision = ? AND occurred_at > ? AND occurred_at <= ?
+  `);
+  const observe = db.prepare(`
+    INSERT INTO member_observations
+      (incident_id, decision_id, event_id, decided_at, recommendation, reason_code,
+       observed_members, join_threshold, window_seconds)
+    VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', ?, ?, ?)
   `);
   function cutoff(now: number): string {
     if (!Number.isSafeInteger(now) || now < RETENTION_MS) throw new Error("INVALID_EVENT_CLOCK");
@@ -50,6 +64,41 @@ export function memberEventJournal(
     if (result.changes !== 1) throw new Error("MEMBER_EVENT_JOURNAL_FULL");
     return { status: "recorded" as const, event_id: event.event_id };
   }
+  function recordMemberObservation(
+    event: ReturnType<typeof normalizeMemberJoined>, guard: Pick<Guard, "proposeRaidReview">,
+    now = Date.now(),
+  ) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = recordMemberJoined(event, now);
+      if (result.status === "recorded") {
+        const policy = getPolicy(event.guild_id);
+        const end = new Date(now).toISOString();
+        const start = new Date(now - policy.window_seconds * 1000).toISOString();
+        if (event.occurred_at > start && event.occurred_at <= end) {
+          const counts = evidence.get(event.event_id, event.guild_id, policy.policy_revision, start, end);
+          if (!counts || typeof counts.before_count !== "number" || typeof counts.after_count !== "number") {
+            throw new Error("INVALID_RAID_EVIDENCE");
+          }
+          const review = guard.proposeRaidReview(counts.before_count, counts.after_count, policy.join_threshold);
+          const current = getPolicy(event.guild_id);
+          if (current.raid_mode !== "observe" || current.policy_revision !== policy.policy_revision) {
+            throw new Error("STALE_MEMBER_POLICY");
+          }
+          if (typeof review !== "boolean") throw new Error("INVALID_GUARD_RESPONSE");
+          if (review) {
+            observe.run(randomUUID(), randomUUID(), event.event_id, end,
+              counts.after_count, policy.join_threshold, policy.window_seconds);
+          }
+        }
+      }
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   purgeMemberEvents();
-  return { recordMemberJoined, purgeMemberEvents };
+  return { recordMemberJoined, recordMemberObservation, purgeMemberEvents };
 }

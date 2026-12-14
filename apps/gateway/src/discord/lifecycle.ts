@@ -107,9 +107,9 @@ export async function runGateway(
         if (!client.guilds.cache.get(event.guild_id)?.available || !storage.hasGuild(event.guild_id)) {
           throw new Error("EVENT_CONTEXT_UNAVAILABLE");
         }
-        // Persist only validated observations. Neither a record nor a duplicate is a decision.
+        // Persist the validated event and any review proposal atomically, never a sanction.
         validateMemberJoined(guard, event);
-        storage.recordMemberJoined(event);
+        storage.recordMemberObservation(event, guard);
       } catch {
         setHealth("DEGRADED");
         stop("MEMBER_EVENT_REJECTED");

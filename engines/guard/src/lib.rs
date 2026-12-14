@@ -74,3 +74,20 @@ pub fn validate_member_joined(payload: String) -> Result<String> {
     }
     Ok(event.to_string())
 }
+
+#[napi]
+pub fn propose_raid_review(before: f64, after: f64, threshold: f64) -> Result<bool> {
+    let count_valid =
+        |value: f64| value.is_finite() && value.fract() == 0.0 && (0.0..=10000.0).contains(&value);
+    if !count_valid(before)
+        || !count_valid(after)
+        || !count_valid(threshold)
+        || threshold < 2.0
+        || after < before
+        || after - before > 1.0
+    {
+        return Err(Error::new(Status::InvalidArg, "INVALID_RAID_EVIDENCE"));
+    }
+    // A threshold crossing is evidence for review only, never a sanction.
+    Ok(before < threshold && after >= threshold)
+}

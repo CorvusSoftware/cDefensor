@@ -55,3 +55,15 @@ test("native boundary rejects ambiguous top-level JSON keys", () => {
   }
   assert.deepEqual(JSON.parse(validateMemberJoined(guard, event)), event);
 });
+
+test("Rust proposes review only on a bounded threshold crossing", () => {
+  assert.equal(guard.proposeRaidReview(0, 1, 2), false);
+  assert.equal(guard.proposeRaidReview(1, 2, 2), true);
+  assert.equal(guard.proposeRaidReview(2, 2, 2), false);
+  assert.equal(guard.proposeRaidReview(2, 3, 2), false);
+  assert.equal(guard.proposeRaidReview(9999, 10000, 10000), true);
+  for (const args of [[-1, 0, 2], [0, 2, 2], [3, 2, 2], [1, 2, 1],
+    [1, 2, 10001], [0.5, 1, 2], [NaN, 1, 2], [1, Infinity, 2]]) {
+    assert.throws(() => guard.proposeRaidReview(...args), { message: "INVALID_RAID_EVIDENCE" });
+  }
+});
