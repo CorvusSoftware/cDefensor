@@ -7,6 +7,7 @@ import { handleIncidents } from "../commands/incidents.js";
 import { handleManualTimeout } from "../commands/manual-timeout.js";
 import { handleQuarantinePreview } from "../commands/quarantine-preview.js";
 import { handleQuarantineAction } from "../commands/quarantine-action.js";
+import { handleActionAudit } from "../commands/action-audit.js";
 import { normalizeMemberJoined } from "./member-joined.js";
 import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
@@ -50,6 +51,7 @@ export async function runGateway(
   let stopping = false;
   let retentionTimer: ReturnType<typeof setInterval> | undefined;
   let accessTask: Promise<void> | undefined;
+  let nextAuditAt = 0;
   let accessAbort: AbortController | undefined;
   const pending: ReturnType<typeof normalizeMemberJoined>[] = [];
   let scheduled: ReturnType<typeof setImmediate> | undefined;
@@ -140,10 +142,16 @@ export async function runGateway(
   }
   function interactionCreated(interaction: Interaction): void {
     if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
-        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview", "cdefensor-quarantine"].includes(interaction.commandName) || !interaction.guildId) return;
+        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview", "cdefensor-quarantine", "cdefensor-audit"].includes(interaction.commandName) || !interaction.guildId) return;
     const guildId = interaction.guildId;
     const current = () => !stopping && health === "READY" && client.isReady() &&
       client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
+    if (!current()) return;
+    if (interaction.commandName === "cdefensor-audit") {
+      const now = performance.now();
+      if (now < nextAuditAt) return;
+      nextAuditAt = now + 1000;
+    }
     const controller = new AbortController();
     accessAbort = controller;
     const task = interaction.commandName === "cdefensor-access" ?
@@ -158,7 +166,9 @@ export async function runGateway(
               handleManualTimeout(interaction, storage, config.manualTimeoutGuild, controller.signal, current) :
               interaction.commandName === "cdefensor-quarantine-preview" ?
                 handleQuarantinePreview(interaction, storage, controller.signal, current) :
-                handleQuarantineAction(interaction, storage, config.manualQuarantineGuild, controller.signal, current);
+                interaction.commandName === "cdefensor-quarantine" ?
+                  handleQuarantineAction(interaction, storage, config.manualQuarantineGuild, controller.signal, current) :
+                  handleActionAudit(interaction, storage, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })
       .finally(() => { accessTask = undefined; accessAbort = undefined; });

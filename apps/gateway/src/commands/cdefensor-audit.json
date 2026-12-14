@@ -1,0 +1,28 @@
+{
+  "name": "cdefensor-audit",
+  "description": "Inspect retained action states (owner only)",
+  "description_localizations": {
+    "fr": "Consulter les états d'action conservés (propriétaire)",
+    "de": "Gespeicherte Aktionszustände prüfen (Eigentümer)"
+  },
+  "type": 1,
+  "default_member_permissions": "8",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 3,
+      "name": "cursor",
+      "description": "Optional cursor from the previous page",
+      "description_localizations": {
+        "fr": "Curseur facultatif de la page précédente",
+        "de": "Optionaler Cursor der vorherigen Seite"
+      },
+      "max_length": 64
+    }
+  ]
+}
