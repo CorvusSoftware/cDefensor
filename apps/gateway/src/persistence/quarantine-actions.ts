@@ -12,9 +12,10 @@ function decode(row: Record<string, unknown> | undefined) {
       typeof row.created_ms !== "number" || !Number.isSafeInteger(row.created_ms) || row.created_ms < 0 ||
       typeof row.updated_ms !== "number" || !Number.isSafeInteger(row.updated_ms) || row.updated_ms < row.created_ms ||
       !isSnowflake(row.updated_by) ||
-      (row.release_by === null ? row.release_ms !== null :
-        !isSnowflake(row.release_by) || typeof row.release_ms !== "number" ||
-        !Number.isSafeInteger(row.release_ms) || row.release_ms < row.created_ms || row.release_ms > row.updated_ms) ||
+      (row.release_by !== null && !isSnowflake(row.release_by)) ||
+      (row.release_ms !== null && (typeof row.release_ms !== "number" || !Number.isSafeInteger(row.release_ms) ||
+        row.release_ms < row.created_ms || row.release_ms > row.updated_ms)) ||
+      (row.release_by === null) !== (row.release_ms === null) ||
       typeof row.policy_revision !== "number" || !Number.isSafeInteger(row.policy_revision) || row.policy_revision < 1 ||
       (row.status !== "apply_unknown" && row.status !== "applied" && row.status !== "release_unknown" &&
        row.status !== "released" && row.status !== "failed" && row.status !== "reconciled")) {
