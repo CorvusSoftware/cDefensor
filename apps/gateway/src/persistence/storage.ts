@@ -86,6 +86,11 @@ function openGuildStorage(directory: string) {
     if (db.prepare("PRAGMA journal_mode = WAL").get()?.journal_mode !== "wal") {
       throw new Error("STORAGE_WAL_UNAVAILABLE");
     }
+    // Clear deleted cells and discard stale WAL frames when SQLite can reset the log.
+    if (db.prepare("PRAGMA secure_delete = ON").get()?.secure_delete !== 1 ||
+        db.prepare("PRAGMA journal_size_limit = 0").get()?.journal_size_limit !== 0) {
+      throw new Error("STORAGE_RETENTION_UNAVAILABLE");
+    }
     db.exec("BEGIN IMMEDIATE");
     try {
       const version = db.prepare("PRAGMA user_version").get()?.user_version;

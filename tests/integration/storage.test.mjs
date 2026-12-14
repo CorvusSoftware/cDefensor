@@ -135,3 +135,18 @@ test("migration 017 retains v16 events without scheduling historical observation
     assert.deepEqual(read.prepare("PRAGMA foreign_key_check").all(), []);
   } finally { read.close(); }
 });
+
+test("startup refuses unconfirmed retention settings and releases the reservation", t => {
+  const directory = temporary(t);
+  const prepare = DatabaseSync.prototype.prepare;
+  for (const setting of ["secure_delete", "journal_size_limit"]) {
+    const mock = t.mock.method(DatabaseSync.prototype, "prepare", function (sql) {
+      if (sql.startsWith("PRAGMA " + setting)) return { get: () => undefined };
+      return prepare.call(this, sql);
+    });
+    try {
+      assert.throws(() => openStorage(directory), { message: "STORAGE_RETENTION_UNAVAILABLE" });
+    } finally { mock.mock.restore(); }
+    openStorage(directory).close();
+  }
+});

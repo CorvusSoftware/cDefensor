@@ -4,6 +4,13 @@
 
 Node fournit le module node:sqlite, sans ORM ni nouvelle dépendance. Le Gateway seul ouvre le stockage métier. La première migration contient uniquement les identifiants de serveurs, en texte décimal uint64. Les migrations sont transactionnelles, la version est enregistrée dans PRAGMA user_version ; une base inconnue, corrompue, occupée en écriture ou de version future bloque l'ouverture. WAL, clés étrangères, requêtes paramétrées et extensions désactivées. Le module reste synchrone ; réserver les opérations longues au démarrage ou à un chemin borné.
 
+À chaque ouverture de la base métier, avant les migrations et les purges, le Gateway exige que SQLite confirme `PRAGMA secure_delete = ON` et `PRAGMA journal_size_limit = 0`. Sinon, il refuse le démarrage et libère la réservation du répertoire.
+
+- SQLite met à zéro les données supprimées dans les pages des tables ordinaires. En mode WAL, les modifications rejoignent le fichier principal lors du checkpoint.
+- SQLite tronque le journal WAL lors de sa réinitialisation. Un lecteur qui conserve un instantané peut retarder cette étape. Un journal actif peut donc dépasser zéro octet. Le Gateway ne force aucun checkpoint lors des purges.
+
+Ces réglages peuvent augmenter les écritures. Leur coût sous charge reste à mesurer. Ils ne nettoient pas rétroactivement les traces antérieures à leur activation et ne garantissent pas l’effacement sur le support physique, dans les instantanés ou dans les sauvegardes.
+
 Commande de préparation et de contrôle local (le répertoire de données doit être absolu et dédié ; la commande crée ou migre la base, ce n'est pas un contrôle en lecture seule) :
 
 ```sh
