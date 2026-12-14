@@ -66,13 +66,17 @@ export async function runGateway(
   const storage = openStorage(config.dataDirectory);
   let health: Health = "STARTING";
   let stopping = false;
+  let observationTimer: ReturnType<typeof setInterval> | undefined;
   let retentionTimer: ReturnType<typeof setInterval> | undefined;
   let accessTask: Promise<void> | undefined;
   let nextAuditAt = 0;
   let accessAbort: AbortController | undefined;
   const pending: ReturnType<typeof normalizeMemberJoined>[] = [];
   let scheduled: ReturnType<typeof setImmediate> | undefined;
+  let catchUp: ReturnType<typeof setImmediate> | undefined;
   function clearPending(): void {
+    clearImmediate(catchUp);
+    catchUp = undefined;
     clearImmediate(scheduled);
     scheduled = undefined;
     pending.length = 0;
@@ -84,6 +88,7 @@ export async function runGateway(
     if (stopping) return;
     stopping = true;
     clearInterval(retentionTimer);
+    clearInterval(observationTimer);
     accessAbort?.abort();
     clearPending();
     clearTimeout(timer);
@@ -120,6 +125,20 @@ export async function runGateway(
     if (stopping || health !== "READY") return;
     try { storage.registerGuild(guild.id); }
     catch { stop("STORAGE_UNAVAILABLE"); }
+  }
+  function drainDue(): void {
+    if (catchUp || stopping || health !== "READY" || !client.isReady()) return;
+    try {
+      if (storage.processDueMemberObservations(guard)) {
+        catchUp = setImmediate(() => {
+          catchUp = undefined;
+          drainDue();
+        });
+      }
+    } catch {
+      setHealth("DEGRADED");
+      stop("MEMBER_EVENT_REJECTED");
+    }
   }
   function drain(): void {
     scheduled = undefined;
@@ -249,6 +268,7 @@ export async function runGateway(
     client.on(Events.InteractionCreate, interactionCreated);
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
+    observationTimer = setInterval(drainDue, 100);
     retentionTimer = setInterval(() => {
       try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); storage.purgeQuarantinePlans(); storage.purgeQuarantineActions(); storage.purgeRoleObservations(); }
       catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
@@ -272,6 +292,7 @@ export async function runGateway(
     if (failure) throw new Error(failure);
   } finally {
     clearInterval(retentionTimer);
+    clearInterval(observationTimer);
     clearPending();
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);

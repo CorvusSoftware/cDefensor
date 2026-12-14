@@ -216,3 +216,72 @@ test("bot allowlist decisions are revision-bound historical facts without sancti
   storage.recordMemberObservation(event("44", { is_bot: true }), guard, now);
   assert.equal(inspect(directory).incidents.length, 4);
 });
+
+test("a slightly early delivery cannot silently consume the threshold crossing", t => {
+  const { directory, storage, guard } = setup(t);
+  const record = (id, offset, arrival) => storage.recordMemberObservation(
+    event(id, { occurred_at: new Date(now + offset).toISOString() }), guard, now + arrival);
+  record("41", 0, 0);
+  record("42", 2, 1);
+  assert.equal(inspect(directory).incidents.length, 0);
+  record("43", 3, 3);
+  assert.equal(inspect(directory).incidents.length, 1);
+  storage.processDueMemberObservations(guard, now + 3);
+  assert.equal(inspect(directory).incidents.length, 1);
+});
+
+test("future arrivals survive restart and are evaluated once, only when due", t => {
+  const { directory, storage, guard } = setup(t);
+  storage.recordMemberObservation(event("41"), guard, now);
+  const future = event("42", { occurred_at: new Date(now + 60000).toISOString() });
+  storage.recordMemberObservation(future, guard, now);
+  const earlier = event("43", { occurred_at: new Date(now + 500).toISOString() });
+  storage.recordMemberObservation(earlier, guard, now);
+  storage.close();
+  const next = openStorage(directory);
+  try {
+    assert.equal(next.recordMemberObservation(future, guard, now).status, "duplicate");
+    next.processDueMemberObservations(guard, now + 499);
+    assert.equal(inspect(directory).incidents.length, 0);
+    assert.throws(() => next.processDueMemberObservations({ proposeRaidReview() { throw Error("rollback"); } }, now + 500), /rollback/);
+    next.processDueMemberObservations(guard, now + 500);
+    next.processDueMemberObservations(guard, now + 501);
+    assert.deepEqual(inspect(directory).incidents.map(x => x.member_id), ["43"]);
+    next.processDueMemberObservations(guard, now + 60000);
+    assert.deepEqual(inspect(directory).incidents.map(x => x.event_id), [
+      earlier.event_id, future.event_id,
+    ]);
+  } finally { next.close(); }
+});
+
+test("due bot observations respect policy changes, retention and bounded batches", t => {
+  const { directory, storage, guard } = setup(t);
+  const futureBot = id => event(String(id), { occurred_at: new Date(now + 1).toISOString(), is_bot: true });
+  storage.recordMemberObservation(futureBot(40), guard, now);
+  storage.setMemberPolicy(guild, 2, "observe", 100, 60);
+  for (let i = 41; i <= 57; i++) storage.recordMemberObservation(futureBot(i), guard, now);
+  storage.processDueMemberObservations(guard, now + 1);
+  assert.ok(inspect(directory).incidents.length <= 16);
+  storage.processDueMemberObservations(guard, now + 1);
+  const rows = inspect(directory).incidents;
+  assert.equal(rows.length, 17);
+  assert.ok(rows.every(row => row.policy_revision === 3 && row.member_id !== "40"));
+  storage.purgeMemberEvents(now + 86400001);
+  assert.deepEqual(inspect(directory), { events: 0, incidents: [] });
+});
+
+test("expired deferred arrivals never trigger late reviews and purge removes pending markers", t => {
+  const { directory, storage, guard } = setup(t);
+  const queued = id => event(id, { occurred_at: new Date(now + 1).toISOString(), is_bot: true });
+  storage.recordMemberObservation(queued("41"), guard, now);
+  storage.processDueMemberObservations(guard, now + 60001);
+  assert.deepEqual(inspect(directory), { events: 1, incidents: [] });
+  const future = event("42", { occurred_at: new Date(now + 61000).toISOString(), is_bot: true });
+  storage.recordMemberObservation(future, guard, now + 60001);
+  storage.purgeMemberEvents(now + 61000 + 86400000);
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"), { readOnly: true });
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS n FROM deferred_member_observations").get().n, 0);
+    assert.deepEqual(inspect(directory), { events: 0, incidents: [] });
+  } finally { db.close(); }
+});

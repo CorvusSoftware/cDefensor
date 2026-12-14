@@ -328,3 +328,19 @@ test("full audit pages must descend past the inclusive lower bound", async () =>
     assert.deepEqual(await fixture(rows).run(), { status: "uncertain" });
   }
 });
+
+test("both role journals reclaim expired slots without evicting live evidence", t => {
+  const storage = setup(t).storage();
+  const add = (id, time) => [
+    storage.recordRolePermissionChange(guild, id, "0", "8", () => "critical", time),
+    storage.recordMemberRoleChange(guild, id, role, observed, "add", time),
+  ];
+  for (let i = 0; i < 128; i++) assert.deepEqual(add(String(100 + i), now + i), [true, true]);
+  const later = now + 86400000;
+  assert.deepEqual(add("500", later - 1), [false, false]);
+  assert.deepEqual(add("500", later), [true, true]);
+  assert.deepEqual(add("500", later), [false, false]);
+  assert.deepEqual(add("501", later), [false, false]);
+  assert.equal(storage.listRoleObservations(guild, "101", later).length, 1);
+  assert.equal(storage.listMemberRoleObservations(guild, "101", later).length, 1);
+});

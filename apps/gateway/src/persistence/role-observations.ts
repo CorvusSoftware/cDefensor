@@ -119,8 +119,9 @@ export function roleObservations(db: DatabaseSync,
         severity = classified;
         if (getPolicy(guildId).policy_revision !== policy.policy_revision) throw new Error("POLICY_REVISION_CONFLICT");
       }
-      return insertMember.run(randomUUID(), guildId, memberId, roleId, joined, now,
+      const write = () => insertMember.run(randomUUID(), guildId, memberId, roleId, joined, now,
         policy.policy_revision, direction, evidence?.mask ?? null, severity, guildId).changes === 1;
+      return write() || (pruneMember.run(cutoff(now)).changes !== 0 && write());
     },
     listMemberRoleObservations(guildId: string, memberId: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isSnowflake(memberId)) throw new Error("INVALID_ROLE_OBSERVATION");
@@ -145,7 +146,8 @@ export function roleObservations(db: DatabaseSync,
       if (!isSeverity(severity)) throw new Error("INVALID_GUARD_RESPONSE");
       if (getPolicy(guildId).policy_revision !== policy.policy_revision) throw new Error("POLICY_REVISION_CONFLICT");
       // A full bounded observation journal is not a reason to perform a moderation action.
-      return insert.run(randomUUID(), guildId, roleId, now, policy.policy_revision, before, after, severity, guildId).changes === 1;
+      const write = () => insert.run(randomUUID(), guildId, roleId, now, policy.policy_revision, before, after, severity, guildId).changes === 1;
+      return write() || (prune.run(cutoff(now)).changes !== 0 && write());
     },
     listRoleObservations(guildId: string, roleId: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isSnowflake(roleId)) throw new Error("INVALID_ROLE_OBSERVATION");

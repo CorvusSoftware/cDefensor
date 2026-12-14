@@ -143,5 +143,28 @@ test("per-guild and total journal capacities refuse new rows without eviction", 
   try {
     assert.throws(() => reopened.recordMemberJoined(event({ guild_id: other, member_id: "42" }), now),
       { message: "MEMBER_EVENT_JOURNAL_FULL" });
+    const later = now + 86400000;
+    const fresh = event({ guild_id: other, member_id: "42", occurred_at: new Date(later).toISOString() });
+    assert.equal(reopened.recordMemberJoined(fresh, later).status, "recorded");
+    assert.equal(rows(directory).length, 1);
   } finally { reopened.close(); }
+});
+
+test("a full member journal reclaims only expired slots before the periodic purge", t => {
+  const { storage, directory } = setup(t);
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
+  try {
+    db.exec("BEGIN");
+    const insert = db.prepare("INSERT INTO member_events VALUES (?, ?, ?, ?, 0, 2)");
+    for (let i = 1; i <= 10000; i++) {
+      insert.run(randomUUID(), guild, String(i), new Date(now - 86400000 + i - 1).toISOString());
+    }
+    db.exec("COMMIT");
+  } finally { db.close(); }
+  const fresh = event();
+  assert.throws(() => storage.recordMemberJoined(fresh, now - 1), /MEMBER_EVENT_JOURNAL_FULL/);
+  assert.equal(storage.recordMemberJoined(fresh, now).status, "recorded");
+  assert.equal(storage.recordMemberJoined(fresh, now).status, "duplicate");
+  assert.equal(rows(directory).length, 10000);
+  assert.equal(rows(directory)[0].member_id, "2");
 });

@@ -14,6 +14,8 @@ La commande cdefensor-role-audit accepte list-member (ID membre) et inspect-memb
 
 ### Limites communes aux deux journaux
 
+Si une insertion ne crée aucune ligne, le journal concerné retire ses observations expirées et réessaie une seule fois si des lignes ont été retirées. Les doublons restent ignorés. À capacité réellement épuisée, les nouvelles observations sont ignorées sans évincer de preuve encore valide.
+
 Pendant la dernière minute des 24 h de conservation, une répétition antérieure peut avoir été purgée. L’attribution reste alors incertaine sans requête Discord, même pour une observation isolée. La consultation de l’observation reste possible.
 
 Une page de 100 entrées ne permet de rechercher un acteur que si les identifiants sont strictement décroissants et que la dernière entrée précède strictement le début de la fenêtre. Une entrée à la borne exacte laisse subsister un risque de troncature dans la même milliseconde.
