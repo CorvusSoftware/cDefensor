@@ -216,3 +216,56 @@ test("unregistered guild and native failure stop the flow", async (t) => {
   await assert.rejects(failed, { message: "MEMBER_EVENT_REJECTED" });
   openStorage(other.dataDirectory).close();
 });
+
+test("access command is scoped to the current guild, bounded and cancelled on disconnect", async (t) => {
+  const s = setup(t);
+  const done = s.run();
+  readyGuild(s);
+  s.client.user = { id: "13" };
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  s.client.rest.get = async (path, { signal }) => {
+    calls++;
+    await gate;
+    signal.throwIfAborted();
+    if (path === "/guilds/" + guildId) return { id: guildId, owner_id: "11" };
+    if (path === "/guilds/" + guildId + "/roles") return [
+      { id: guildId, position: 0, permissions: "0" },
+      { id: "100", position: 1, permissions: "0" },
+    ];
+    const id = path.split("/").at(-1);
+    return { user: { id }, roles: id === "13" ? ["100"] : [] };
+  };
+  const replies = [];
+  function interaction(id = guildId) {
+    return {
+      isChatInputCommand: () => true, commandName: "cdefensor-access",
+      inGuild: () => true, guildId: id, client: s.client, user: { id: "11" }, locale: "en-US",
+      options: { getUser: () => ({ id: "12" }) },
+      deferReply: async () => { replies.push("deferred"); },
+      editReply: async (value) => { replies.push(value.content); },
+    };
+  }
+  s.client.emit(Events.InteractionCreate, interaction("42"));
+  await turn();
+  assert.equal(calls, 0);
+  assert.deepEqual(replies, []);
+  s.client.emit(Events.InteractionCreate, interaction());
+  s.client.emit(Events.InteractionCreate, interaction());
+  await turn();
+  assert.equal(calls, 3);
+  assert.deepEqual(replies, ["deferred"]);
+  s.setReady(false);
+  s.client.emit(Events.ShardReconnecting, 0);
+  release();
+  await turn();
+  assert.deepEqual(replies, ["deferred"]);
+  s.setReady(true);
+  s.client.emit(Events.ShardResume, 0, 0);
+  s.client.emit(Events.InteractionCreate, interaction());
+  await turn();
+  assert.match(replies.at(-1), /Owner.*Read-only assessment/);
+  s.controller.abort();
+  await done;
+});

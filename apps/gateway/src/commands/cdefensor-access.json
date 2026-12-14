@@ -1,0 +1,28 @@
+{
+  "name": "cdefensor-access",
+  "description": "Inspect member access and role hierarchy",
+  "description_localizations": {
+    "fr": "Consulter les droits et la hiérarchie d'un membre",
+    "de": "Zugriff und Rollenhierarchie eines Mitglieds prüfen"
+  },
+  "type": 1,
+  "default_member_permissions": "32",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 6,
+      "name": "member",
+      "description": "Member to inspect",
+      "description_localizations": {
+        "fr": "Membre à consulter",
+        "de": "Mitglied zur Prüfung"
+      },
+      "required": true
+    }
+  ]
+}
