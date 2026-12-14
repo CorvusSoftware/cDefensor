@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
 import { inspectRoleUpdate, inspectMemberRoleUpdate } from "../../apps/gateway/dist/audit/attribution.js";
@@ -53,34 +54,34 @@ function setup(t) {
   t.after(() => { storage.close(); rmSync(directory, { recursive: true, force: true }); });
   for (const id of [guild, other]) storage.registerGuild(id);
   storage.setMemberPolicy(guild, 1, "observe", 2, 60);
-  return { storage: () => storage, restart() { storage.close(); storage = openStorage(directory); } };
+  return { directory, storage: () => storage, restart() { storage.close(); storage = openStorage(directory); } };
 }
 
 test("role observation journal is revision-bound, bounded, scoped and retained across restart", t => {
   const s = setup(t), storage = s.storage();
-  assert.equal(storage.recordRolePermissionChange(other, role, "0", high, observed), false);
-  assert.equal(storage.recordRolePermissionChange(guild, role, high, high, observed), false);
-  assert.equal(storage.recordRolePermissionChange(guild, role, "0", high, observed), true);
-  assert.equal(storage.recordRolePermissionChange(guild, role, "0", high, observed), false);
+  assert.equal(storage.recordRolePermissionChange(other, role, "0", high, () => "other", observed), false);
+  assert.equal(storage.recordRolePermissionChange(guild, role, high, high, () => "other", observed), false);
+  assert.equal(storage.recordRolePermissionChange(guild, role, "0", high, () => "other", observed), true);
+  assert.equal(storage.recordRolePermissionChange(guild, role, "0", high, () => "other", observed), false);
   const first = storage.listRoleObservations(guild, role, now)[0];
   assert.equal(first.policy_revision, 2);
   assert.equal(first.after_mask, high);
   assert.throws(() => storage.getRoleObservation(other, first.observation_id, now));
   storage.setMemberPolicy(guild, 2, "observe", 3, 60);
-  storage.recordRolePermissionChange(guild, role, "0", high, observed + 1);
+  storage.recordRolePermissionChange(guild, role, "0", high, () => "other", observed + 1);
   assert.equal(storage.getRoleObservation(guild, first.observation_id, now).repeated, true);
-  for (let i = 0; i < 126; i++) assert.equal(storage.recordRolePermissionChange(guild, String(100 + i), "0", high, observed), true);
-  assert.equal(storage.recordRolePermissionChange(guild, "999", "0", high, observed), false);
+  for (let i = 0; i < 126; i++) assert.equal(storage.recordRolePermissionChange(guild, String(100 + i), "0", high, () => "other", observed), true);
+  assert.equal(storage.recordRolePermissionChange(guild, "999", "0", high, () => "other", observed), false);
   s.restart();
   assert.deepEqual(s.storage().listRoleObservations(guild, role, now).map(x => x.policy_revision), [3, 2]);
-  assert.throws(() => s.storage().recordRolePermissionChange(guild, role, "0", "18446744073709551616", now));
+  assert.throws(() => s.storage().recordRolePermissionChange(guild, role, "0", "18446744073709551616", () => "other", now));
   s.storage().purgeRoleObservations(now + 86400000);
   assert.deepEqual(s.storage().listRoleObservations(guild, role, now + 86400000), []);
 });
 
 test("owner role command lists and inspects privately without retaining actor", async t => {
   const s = setup(t);
-  s.storage().recordRolePermissionChange(guild, role, "0", high, observed);
+  s.storage().recordRolePermissionChange(guild, role, "0", high, () => "other", observed);
   const id = s.storage().listRoleObservations(guild, role, now)[0].observation_id;
   async function run(operation, value, actor = owner, transfer = false, change = false) {
     const replies = [];
@@ -91,7 +92,7 @@ test("owner role command lists and inspects privately without retaining actor", 
         if (path === "/guilds/" + guild) return { id: guild, owner_id: ++reads >= 2 && transfer ? "99" : owner };
         assert.equal(path, "/guilds/" + guild + "/audit-logs");
         audits++;
-        if (change) s.storage().recordRolePermissionChange(guild, role, "0", high, observed + 1);
+        if (change) s.storage().recordRolePermissionChange(guild, role, "0", high, () => "other", observed + 1);
         return { audit_log_entries: [entry()] };
       } } }, options: { getString: name => ({ operation, id: value })[name] },
       deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
@@ -192,4 +193,67 @@ test("owner can list and inspect member-role evidence without persisting actor o
   assert.equal((await run("inspect-member", id, "12")).audits, 0);
   assert.match((await run("inspect-member", id, owner, true)).content, /refusé/);
   assert.ok(!JSON.stringify(s.storage().getMemberRoleObservation(guild, id, now)).includes("not retained"));
+});
+
+test("priority role queue is scoped, ordered, paginated and retains historical classifications", t => {
+  const s = setup(t), storage = s.storage();
+  const write = (r, severity, at) => storage.recordRolePermissionChange(guild, r, "0", "8", () => severity, at);
+  for (let i = 0; i < 6; i++) write(String(200 + i), "critical", observed);
+  write("300", "elevated", observed + 1);
+  write("301", "other", observed + 2);
+  assert.throws(() => write("302", "unclassified", observed), { message: "INVALID_GUARD_RESPONSE" });
+  assert.throws(() => write("303", "bad", observed), { message: "INVALID_GUARD_RESPONSE" });
+  const first = storage.listPriorityRoleObservations(guild, null, now);
+  assert.equal(first.entries.length, 5);
+  assert.ok(first.entries.every(row => row.severity === "critical"));
+  const second = storage.listPriorityRoleObservations(guild, first.next_cursor, now);
+  assert.deepEqual(second.entries.map(row => row.severity), ["critical", "elevated"]);
+  assert.equal(new Set([...first.entries, ...second.entries].map(row => row.observation_id)).size, 7);
+  assert.equal(second.next_cursor, null);
+  assert.deepEqual(storage.listPriorityRoleObservations(other, first.next_cursor, now).entries, []);
+  assert.throws(() => storage.listPriorityRoleObservations(guild, "bad", now));
+  storage.setMemberPolicy(guild, 2, "disabled", 2, 60);
+  s.restart();
+  assert.deepEqual(s.storage().listPriorityRoleObservations(guild, null, now), first);
+  assert.deepEqual(s.storage().listPriorityRoleObservations(guild, null, now + 86400000).entries, []);
+});
+
+test("legacy unclassified evidence remains readable and excluded from sensitive priority queue", t => {
+  const s = setup(t);
+  const db = new DatabaseSync(join(s.directory, "cdefensor.sqlite"));
+  try {
+    db.prepare(`INSERT INTO role_permission_observations
+      (observation_id, guild_id, role_id, observed_ms, policy_revision, before_mask, after_mask)
+      VALUES ('00000000-0000-4000-8000-000000000001', ?, ?, ?, 2, '0', '8')`).run(guild, role, observed);
+  } finally { db.close(); }
+  assert.equal(s.storage().listRoleObservations(guild, role, now)[0].severity, "unclassified");
+  assert.deepEqual(s.storage().listPriorityRoleObservations(guild, null, now).entries, []);
+});
+
+test("owner priority command is private, pages, and suppresses disclosure on ownership transfer", async t => {
+  const s = setup(t);
+  for (let i = 0; i < 6; i++) s.storage().recordRolePermissionChange(guild, String(400 + i), "0", "8", () => "critical", observed);
+  async function run(cursor = null, actor = owner, transfer = false) {
+    const replies = [];
+    let reads = 0;
+    const interaction = { guildId: guild, inGuild: () => true, user: { id: actor }, locale: "fr",
+      client: { user: { id: bot }, rest: { async get(path, { signal }) {
+        signal.throwIfAborted(); assert.equal(path, "/guilds/" + guild);
+        return { id: guild, owner_id: ++reads >= 2 && transfer ? "99" : owner };
+      } } }, options: { getString: name => ({ operation: "priority", id: null, cursor })[name] },
+      deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
+    await handleRoleAudit(interaction, s.storage(), new AbortController().signal, () => true);
+    assert.equal(replies[0].flags, 64);
+    return replies[1].content;
+  }
+  const first = await run();
+  assert.match(first, /Signal critique/);
+  const cursor = first.match(/Curseur suivant: ([^\n]+)/)?.[1];
+  assert.ok(cursor);
+  const second = await run(cursor);
+  assert.match(second, /Signal critique/);
+  assert.doesNotMatch(second, /Curseur suivant/);
+  assert.match(await run(null, "12"), /refusé/);
+  assert.match(await run(null, owner, true), /refusé/);
+  assert.match(await run("bad"), /refusé/);
 });

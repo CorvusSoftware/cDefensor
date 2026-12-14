@@ -112,3 +112,37 @@ pub fn classify_raid_review(observed: f64, threshold: f64, window_seconds: f64) 
     };
     Ok(severity.to_owned())
 }
+
+#[napi]
+pub fn classify_role_permission_change(before: String, after: String) -> Result<String> {
+    fn parse_mask(value: &str) -> Option<u64> {
+        if value.is_empty()
+            || value.len() > 20
+            || (value.len() > 1 && value.starts_with('0'))
+            || !value.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        value.parse().ok()
+    }
+    let invalid = || Error::new(Status::InvalidArg, "INVALID_PERMISSION_EVIDENCE");
+    let before = parse_mask(&before).ok_or_else(invalid)?;
+    let after = parse_mask(&after).ok_or_else(invalid)?;
+    if before == after {
+        return Err(invalid());
+    }
+    // Discord permission bits: a newly granted Administrator bit takes priority.
+    // The remaining selected bits concern member, channel, guild, role and webhook management.
+    const ADMINISTRATOR: u64 = 1 << 3;
+    const SENSITIVE: u64 =
+        (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 13) | (1 << 28) | (1 << 29) | (1 << 40);
+    let added = after & !before;
+    let severity = if added & ADMINISTRATOR != 0 {
+        "critical"
+    } else if added & SENSITIVE != 0 {
+        "elevated"
+    } else {
+        "other"
+    };
+    Ok(severity.to_owned())
+}
