@@ -143,7 +143,7 @@ export async function runGateway(
     const controller = new AbortController();
     accessAbort = controller;
     const task = interaction.commandName === "cdefensor-access" ?
-      handleAccess(interaction, controller.signal, current) :
+      handleAccess(interaction, storage, controller.signal, current) :
       interaction.commandName === "cdefensor-exemptions" ?
         handleExemptions(interaction, storage, controller.signal, current) :
         interaction.commandName === "cdefensor-policy" ?

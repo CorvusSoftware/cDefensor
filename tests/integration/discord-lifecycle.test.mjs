@@ -243,7 +243,7 @@ test("access command is scoped to the current guild, bounded and cancelled on di
     return {
       isChatInputCommand: () => true, commandName: "cdefensor-access",
       inGuild: () => true, guildId: id, client: s.client, user: { id: "11" }, locale: "en-US",
-      options: { getUser: () => ({ id: "12" }) },
+      options: { getUser: () => ({ id: "12" }), getBoolean: () => null },
       deferReply: async () => { replies.push("deferred"); },
       editReply: async (value) => { replies.push(value.content); },
     };

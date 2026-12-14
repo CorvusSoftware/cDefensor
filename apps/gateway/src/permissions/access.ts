@@ -5,7 +5,8 @@ import { isSnowflake as snowflake } from "../identifiers.js";
 import type { ExemptionKind } from "../persistence/storage.js";
 type Role = { id: string; position: number; permissions: bigint };
 type Tier = "OWNER" | "ADMIN" | "MANAGER";
-type Access = { tier: Tier; hierarchy: "BELOW" | "BLOCKED" } | { tier: "DENIED" };
+type TimeoutCheck = "HIERARCHY" | "CALLER_PERMISSION" | "BOT_PERMISSION" | "TARGET_ADMIN" | "TRUSTED" | "PREREQUISITES_MET";
+type Access = { tier: Tier; hierarchy: "BELOW" | "BLOCKED"; timeout?: TimeoutCheck } | { tier: "DENIED" };
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -43,19 +44,23 @@ function memberFrom(value: unknown, id: string, guildId: string, roles: Map<stri
   if (!everyone) throw new Error("INVALID_ACCESS_CONTEXT");
   let highest = everyone;
   let permissions = everyone.permissions;
+  const roleIds = new Set<string>();
   for (const roleId of value.roles as unknown[]) {
     if (!snowflake(roleId)) throw new Error("INVALID_ACCESS_CONTEXT");
     const role = roles.get(roleId);
+    if (roleIds.has(roleId) || roleId === guildId) throw new Error("INVALID_ACCESS_CONTEXT");
+    roleIds.add(roleId);
     if (!role) throw new Error("INVALID_ACCESS_CONTEXT");
     permissions |= role.permissions;
     if (higher(role, highest, guildId)) highest = role;
   }
-  return { highest, permissions };
+  return { highest, permissions, roleIds: [...roleIds] };
 }
 
 // This is a read-only hierarchy assessment, never authorization for a mutation.
 export async function inspectMemberAccess(
   rest: REST, guildId: string, actorId: string, targetId: string, botId: string, signal: AbortSignal,
+  timeoutExempt?: (roleIds: readonly string[]) => boolean,
 ): Promise<Access> {
   if (![guildId, actorId, targetId, botId].every(snowflake)) throw new Error("INVALID_ACCESS_CONTEXT");
   signal.throwIfAborted();
@@ -75,7 +80,7 @@ export async function inspectMemberAccess(
     (actor.permissions & PermissionFlagsBits.ManageGuild) !== 0n ? "MANAGER" : "DENIED";
   if (tier === "DENIED") return { tier };
   if (targetId === ownerId || targetId === actorId || targetId === botId) {
-    return { tier, hierarchy: "BLOCKED" };
+    return { tier, hierarchy: "BLOCKED", ...(timeoutExempt ? { timeout: "HIERARCHY" as const } : {}) };
   }
   signal.throwIfAborted();
   const [rawTarget, rawBot] = await Promise.all([
@@ -86,7 +91,17 @@ export async function inspectMemberAccess(
   const target = memberFrom(rawTarget, targetId, guildId, roles);
   const bot = memberFrom(rawBot, botId, guildId, roles);
   const belowActor = tier === "OWNER" || higher(actor.highest, target.highest, guildId);
-  return { tier, hierarchy: belowActor && higher(bot.highest, target.highest, guildId) ? "BELOW" : "BLOCKED" };
+  const hierarchy = belowActor && higher(bot.highest, target.highest, guildId) ? "BELOW" : "BLOCKED";
+  if (!timeoutExempt) return { tier, hierarchy };
+  const moderate = PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.Administrator;
+  let timeout: TimeoutCheck;
+  if (hierarchy === "BLOCKED") timeout = "HIERARCHY";
+  else if (tier !== "OWNER" && (actor.permissions & moderate) === 0n) timeout = "CALLER_PERMISSION";
+  else if ((bot.permissions & moderate) === 0n) timeout = "BOT_PERMISSION";
+  else if ((target.permissions & PermissionFlagsBits.Administrator) !== 0n) timeout = "TARGET_ADMIN";
+  else if (timeoutExempt(target.roleIds)) timeout = "TRUSTED";
+  else timeout = "PREREQUISITES_MET";
+  return { tier, hierarchy, timeout };
 }
 
 export async function isGuildOwner(rest: REST, guildId: string, actorId: string, signal: AbortSignal): Promise<boolean> {

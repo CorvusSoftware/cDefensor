@@ -23,6 +23,16 @@
         "de": "Mitglied zur Prüfung"
       },
       "required": true
+    },
+    {
+      "type": 5,
+      "name": "timeout",
+      "description": "Inspect timeout prerequisites without taking action",
+      "description_localizations": {
+        "fr": "Vérifier les conditions du timeout sans agir",
+        "de": "Timeout-Voraussetzungen prüfen, ohne eine Aktion auszuführen"
+      },
+      "required": false
     }
   ]
 }
