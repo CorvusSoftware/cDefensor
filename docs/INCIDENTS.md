@@ -79,7 +79,7 @@ Après enregistrement de la commande mise à jour dans un environnement autoris�
 
 La vue présente cinq actions par page, de la plus récente à la plus ancienne. Pour continuer, conserver `filter:unknown` et fournir le curseur affiché. Les curseurs de l’historique complet et de la vue filtrée sont distincts. Une action réconciliée quitte cette vue. Omettre le filtre pour consulter l’historique complet.
 
-Pour examiner une action, reprendre son UUID avec `/cdefensor-timeout operation:status id:<UUID>` ou `/cdefensor-quarantine operation:status id:<UUID>`. Un résultat inconnu ne prouve ni le succès ni l’échec de l’action. La consultation du journal local ne relance aucune action et ne déclenche aucune réconciliation.
+Pour examiner une action, reprendre son UUID avec `/cdefensor-timeout operation:status id:<UUID>` ou `/cdefensor-quarantine operation:status id:<UUID>`. Pour comparer une restriction ouverte à la règle actuelle du salon sans modifier son statut, utiliser `/cdefensor-quarantine operation:compare id:<UUID>`. Un résultat inconnu ne prouve ni le succès ni l’échec de l’action. La consultation du journal local ne relance aucune action et ne déclenche aucune réconciliation.
 
 ## Gravité indicative et priorité des revues (M03)
 

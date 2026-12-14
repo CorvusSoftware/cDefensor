@@ -17,10 +17,10 @@
     {
       "type": 3,
       "name": "operation",
-      "description": "Apply, release, reconcile, status or list",
+      "description": "Apply, release, compare, reconcile, status or list",
       "description_localizations": {
-        "fr": "Appliquer, libérer, réconcilier, consulter ou lister",
-        "de": "Anwenden, aufheben, abgleichen, prüfen oder auflisten"
+        "fr": "Appliquer, libérer, comparer, réconcilier, consulter ou lister",
+        "de": "Anwenden, aufheben, vergleichen, abgleichen, prüfen oder auflisten"
       },
       "required": true,
       "choices": [
@@ -38,6 +38,14 @@
           "name_localizations": {
             "fr": "Libérer",
             "de": "Aufheben"
+          }
+        },
+        {
+          "name": "Compare live overwrite",
+          "value": "compare",
+          "name_localizations": {
+            "fr": "Comparer la règle actuelle",
+            "de": "Aktuelle Regel vergleichen"
           }
         },
         {

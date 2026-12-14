@@ -2,7 +2,7 @@ import { DiscordAPIError, Routes } from "discord.js";
 import type { REST } from "discord.js";
 import type { openStorage } from "../persistence/storage.js";
 import type { QuarantineAction } from "../persistence/quarantine-actions.js";
-import { inspectQuarantinePreview, previewSendRestriction, sameOverwrite } from "./quarantine-preview.js";
+import { compareRestriction, inspectQuarantinePreview, previewSendRestriction, sameOverwrite } from "./quarantine-preview.js";
 import type { Overwrite } from "./quarantine-preview.js";
 
 type Storage = ReturnType<typeof openStorage>;
@@ -53,20 +53,32 @@ export async function applyQuarantine(rest: REST, storage: Storage, guildId: str
   return writeAndVerify(rest, storage, row, actor, row.planned, signal);
 }
 
-export async function reviewQuarantine(rest: REST, storage: Storage, row: QuarantineAction, actor: string,
-  bot: string, release: boolean, verified: boolean, signal: AbortSignal, current: () => boolean) {
-  if (!["apply_unknown", "applied", "release_unknown"].includes(row.status)) return { row, observation: null };
+export async function inspectOpenRestriction(rest: REST, row: QuarantineAction, actor: string,
+  bot: string, signal: AbortSignal, current: () => boolean) {
+  if (!["apply_unknown", "applied", "release_unknown"].includes(row.status)) return null;
   const live = await inspectQuarantinePreview(rest, row.guild_id, row.channel_id, row.member_id, actor, bot, signal, undefined, true);
   signal.throwIfAborted();
   if (!current() || !live.rootChannel || live.joinedAt !== row.joined_at) throw new Error("QUARANTINE_CONTEXT_CHANGED");
-  if (sameOverwrite(live.before, row.before)) {
+  const state = compareRestriction(row.before, row.planned, live.before);
+  const observation = state === "unchanged" ? "original" as const :
+    state === "matches_proposed" ? "proposed" as const : "conflict" as const;
+  return { observation, botCanEdit: live.botCanEdit };
+}
+
+export async function reviewQuarantine(rest: REST, storage: Storage, row: QuarantineAction, actor: string,
+  bot: string, release: boolean, verified: boolean, signal: AbortSignal, current: () => boolean) {
+  const live = await inspectOpenRestriction(rest, row, actor, bot, signal, current);
+  if (!live) return { row, observation: null };
+  signal.throwIfAborted();
+  if (!current()) throw new Error("QUARANTINE_CONTEXT_CHANGED");
+  if (live.observation === "original") {
     // A read just after a transport failure cannot exclude a late external effect.
     if (row.status !== "applied" && (release || !verified || Date.now() < row.updated_ms + 60000)) {
       return { row, observation: "original" as const };
     }
     return { row: storage.finishQuarantineAction(row.guild_id, row.action_id, actor, "reconciled"), observation: "original" as const };
   }
-  if (!sameOverwrite(live.before, row.planned)) return { row, observation: "conflict" as const };
+  if (live.observation === "conflict") return { row, observation: "conflict" as const };
   // Matching state after an uncertain apply does not establish who wrote it.
   if (!release || row.status !== "applied") return { row, observation: "proposed" as const };
   if (!live.botCanEdit) throw new Error("QUARANTINE_DENIED");
