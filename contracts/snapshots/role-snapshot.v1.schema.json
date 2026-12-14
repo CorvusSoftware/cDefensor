@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdefensor.invalid/contracts/snapshots/role-snapshot.v1.schema.json",
+  "title": "RoleSnapshotV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "snapshot_id",
+    "guild_id",
+    "captured_at",
+    "roles"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "snapshot_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/event_id"
+    },
+    "guild_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/member_id"
+    },
+    "captured_at": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/occurred_at"
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 250,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role_id",
+          "name",
+          "permissions",
+          "position",
+          "managed"
+        ],
+        "properties": {
+          "role_id": {
+            "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/member_id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "const": "0"
+              },
+              {
+                "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/member_id"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "managed": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}
