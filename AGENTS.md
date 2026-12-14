@@ -1,4 +1,4 @@
-# AGENTS.md — cDefensor
+# AGENTS.md - cDefensor
 
 <!-- CorvusSoftware:START -->
 ## 1. Mission et autorité
@@ -83,5 +83,11 @@ Un lint ou build vert n'est pas une preuve de comportement. Une revue de texte n
 ## 8. Mémoire et conventions
 
 Code, identifiants, contrats et commits en anglais ; documentation de pilotage en français, textes utilisateur via catalogues fr/en/de. Ne pas exposer de secrets ni de données personnelles dans .aicode/. Maintenir uniquement des faits durables vérifiés, décisions, commandes prouvées et état de tâche utile. Ne pas copier le code ou les logs entiers, ni créer de mémoire pour une micro-tâche. Mettre à jour la roadmap et la mémoire seulement si l'état réel change. Les décisions de portée, sécurité et architecture requièrent un accord explicite avant modification.
+
+## 9. Typographie obligatoire
+
+- Le caractère tiret cadratin (Unicode U+2014) est strictement interdit dans tout fichier texte versionné, y compris le code, les commentaires, la documentation, les traductions, les tests et les fichiers générés. Utiliser un tiret ASCII (-) ou une ponctuation adaptée.
+- Avant chaque commit, rechercher ce caractère dans les fichiers texte versionnés, ainsi que dans les nouveaux fichiers à ajouter, et corriger toute occurrence. Ne pas inscrire le caractère interdit littéralement dans les règles, les tests ou les scripts de contrôle ; utiliser son point de code ou un échappement Unicode.
+- Dès le jalon M01, intégrer ce contrôle au Quality Gate CI sans ajouter de dépendance inutile.
 
 <!-- CorvusSoftware:END -->
