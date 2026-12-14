@@ -41,13 +41,6 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Resolve initial Node type lockfile
-        working-directory: apps/gateway
-        run: |
-          npm install --package-lock-only --ignore-scripts
-          echo "NODE_LOCK_BEGIN"
-          cat package-lock.json
-          echo "NODE_LOCK_END"
       - name: Install TypeScript compiler
         run: npm ci --prefix apps/gateway --ignore-scripts
       - name: Compile TypeScript

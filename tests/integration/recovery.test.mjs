@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
@@ -17,7 +19,7 @@ test("Gateway and Go agree on snapshot identity, count and digest", async () => 
     schema_version: 1, guild_id: snapshot.guild_id, role_count: 2,
     sha256: createHash("sha256").update(raw).digest("hex"),
   });
-  const role = { ...snapshot.roles[1], permissions: "18446744073709551615" };
+  const role = { ...snapshot.roles[1], permissions: "18446744073709551615", name: "Sécurité 🛡" };
   assert.equal((await validateRoleSnapshot(executable, snapshot.guild_id, { ...snapshot, roles: [snapshot.roles[0], role] })).role_count, 2);
 });
 
@@ -35,6 +37,7 @@ test("Go rejects malformed, noncanonical and inconsistent snapshots", () => {
     JSON.stringify({ ...snapshot, roles: [snapshot.roles[0], { ...role, position: null }] }),
     JSON.stringify({ ...snapshot, roles: [snapshot.roles[0], { ...role, name: "a".repeat(101) }] }),
     JSON.stringify({ ...snapshot, roles: [role, ...Array(250).fill(role)] }),
+    JSON.stringify({ ...snapshot, roles: [snapshot.roles[0], { ...role, name: "\ud800" }] }),
     Buffer.from([0xff])];
   for (const input of invalid) {
     const result = spawnSync(executable, [], { input, encoding: "utf8", timeout: 5000 });
@@ -49,8 +52,35 @@ test("Go rejects malformed, noncanonical and inconsistent snapshots", () => {
 
 test("Gateway fails closed on wrong guild, process failure and oversized input", async () => {
   await assert.rejects(validateRoleSnapshot(executable, "42", snapshot), { message: "INVALID_RECOVERY_RESPONSE" });
+  await assert.rejects(validateRoleSnapshot(executable, snapshot.guild_id, 1n), { message: "INVALID_SNAPSHOT" });
   await assert.rejects(validateRoleSnapshot(executable, snapshot.guild_id, {}), { message: "RECOVERY_FAILED" });
   await assert.rejects(validateRoleSnapshot(executable + ".missing", snapshot.guild_id, snapshot), { message: "RECOVERY_FAILED" });
   await assert.rejects(validateRoleSnapshot("relative", snapshot.guild_id, snapshot), { message: "INVALID_RECOVERY_PATH" });
   await assert.rejects(validateRoleSnapshot(executable, snapshot.guild_id, "é".repeat(512 * 1024)), { message: "PAYLOAD_TOO_LARGE" });
+});
+
+test("Gateway bounds child execution and rejects forged receipts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cdefensor-recovery-"));
+  const child = join(dir, "child");
+  const run = () => validateRoleSnapshot(child, snapshot.guild_id, snapshot);
+  const write = (body) => writeFileSync(child, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  const envKey = "CDEFENSOR_TEST_SECRET";
+  const previous = process.env[envKey];
+  try {
+    process.env[envKey] = "synthetic-only";
+    const receipt = { schema_version: 1, guild_id: snapshot.guild_id, role_count: 2,
+      sha256: createHash("sha256").update(raw).digest("hex") };
+    write(`test -z "\${CDEFENSOR_TEST_SECRET-}" || exit 1\n/bin/cat >/dev/null\nprintf '%s\\n' '${JSON.stringify(receipt)}'`);
+    assert.deepEqual(await run(), receipt);
+    write(` /bin/cat >/dev/null\nprintf '%s\\n' '${JSON.stringify({ ...receipt, sha256: "0".repeat(64) })}'`);
+    await assert.rejects(run(), { message: "INVALID_RECOVERY_RESPONSE" });
+    write("/bin/cat >/dev/null\nexec /usr/bin/head -c 8192 /dev/zero");
+    await assert.rejects(run(), { message: "RECOVERY_FAILED" });
+    write("/bin/cat >/dev/null\nexec /bin/sleep 20");
+    await assert.rejects(run(), { message: "RECOVERY_FAILED" });
+  } finally {
+    if (previous === undefined) delete process.env[envKey];
+    else process.env[envKey] = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

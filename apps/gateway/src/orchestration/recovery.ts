@@ -14,7 +14,8 @@ export interface SnapshotReceipt {
 // The executable path and expected guild come from trusted Gateway configuration.
 export async function validateRoleSnapshot(executable: string, expectedGuildId: string, snapshot: unknown): Promise<SnapshotReceipt> {
   if (!isAbsolute(executable)) throw new Error("INVALID_RECOVERY_PATH");
-  const payload = JSON.stringify(snapshot);
+  let payload: string | undefined;
+  try { payload = JSON.stringify(snapshot); } catch { throw new Error("INVALID_SNAPSHOT"); }
   if (payload === undefined) throw new Error("INVALID_SNAPSHOT");
   if (Buffer.byteLength(payload) > MAX_BYTES) throw new Error("PAYLOAD_TOO_LARGE");
   const digest = createHash("sha256").update(payload).digest("hex");
