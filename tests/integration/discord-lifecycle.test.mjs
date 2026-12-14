@@ -392,3 +392,34 @@ test("gateway records only observed in-guild role permission changes and removes
     assert.equal(rows[0].after_mask, "8");
   } finally { storage.close(); }
 });
+
+test("gateway observes single-role transitions only for the same nonpartial membership", async t => {
+  const s = setup(t);
+  const seed = openStorage(s.dataDirectory);
+  try { seed.registerGuild(guildId); seed.setMemberPolicy(guildId, 1, "observe", 2, 60); }
+  finally { seed.close(); }
+  const done = s.run(), guild = readyGuild(s);
+  function snapshot(ids, patch = {}) {
+    return { id: "42", guild, partial: false, joinedTimestamp: Date.now() - 10000,
+      roles: { cache: new Map([guildId, ...ids].map(id => [id, { id }])) }, ...patch };
+  }
+  const joinedTimestamp = Date.now() - 10000;
+  const before = snapshot([], { joinedTimestamp }), after = snapshot(["43"], { joinedTimestamp });
+  try {
+    s.client.emit(Events.GuildMemberUpdate, before, before);
+    s.client.emit(Events.GuildMemberUpdate, before, snapshot(["43", "44"], { joinedTimestamp }));
+    s.client.emit(Events.GuildMemberUpdate, { ...before, partial: true }, after);
+    s.client.emit(Events.GuildMemberUpdate, before, { ...after, joinedTimestamp: joinedTimestamp + 1 });
+    s.client.emit(Events.GuildMemberUpdate, before, after);
+    s.client.emit(Events.GuildMemberUpdate, after, before);
+    s.client.emit(Events.ShardDisconnect, {}, 0);
+    s.client.emit(Events.GuildMemberUpdate, before, after);
+  } finally { s.controller.abort(); await done; }
+  assert.equal(s.client.listenerCount(Events.GuildMemberUpdate), 0);
+  const storage = openStorage(s.dataDirectory);
+  try {
+    const rows = storage.listMemberRoleObservations(guildId, "42");
+    assert.deepEqual(rows.map(x => x.direction).sort(), ["add", "remove"]);
+    assert.ok(rows.every(x => x.role_id === "43" && x.joined_ms === joinedTimestamp));
+  } finally { storage.close(); }
+});

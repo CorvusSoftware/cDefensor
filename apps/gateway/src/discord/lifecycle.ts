@@ -15,6 +15,7 @@ import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
 import type { loadGatewayConfig } from "../configuration.js";
 import { openStorage } from "../persistence/storage.js";
+import { isSnowflake } from "../identifiers.js";
 
 export function createGatewayClient(): Client {
   return new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers], shards: [0], shardCount: 1,
@@ -152,6 +153,27 @@ export async function runGateway(
       storage.recordRolePermissionChange(guildId, next.id, previous.permissions.bitfield.toString(), next.permissions.bitfield.toString());
     } catch { setHealth("DEGRADED"); stop("ROLE_OBSERVATION_REJECTED"); }
   }
+  function memberUpdated(previous: GuildMember | import("discord.js").PartialGuildMember, next: GuildMember): void {
+    if (stopping || health !== "READY" || !client.isReady() || previous.partial || next.partial) return;
+    const guildId = next.guild.id;
+    if (previous.guild.id !== guildId || previous.id !== next.id ||
+        previous.joinedTimestamp === null || previous.joinedTimestamp !== next.joinedTimestamp ||
+        !client.guilds.cache.get(guildId)?.available || !storage.hasGuild(guildId)) return;
+    try {
+      const oldRoles = previous.roles.cache, newRoles = next.roles.cache;
+      if (oldRoles.size > 251 || newRoles.size > 251 ||
+          !oldRoles.has(guildId) || !newRoles.has(guildId)) return;
+      const before = [...oldRoles.keys()], after = [...newRoles.keys()];
+      if (![...before, ...after].every(isSnowflake)) return;
+      const added = after.filter(id => !oldRoles.has(id));
+      const removed = before.filter(id => !newRoles.has(id));
+      if (added.length + removed.length !== 1) return;
+      const role = added[0] ?? removed[0];
+      if (!role || role === guildId) return;
+      storage.recordMemberRoleChange(guildId, next.id, role, previous.joinedTimestamp,
+        added.length === 1 ? "add" : "remove");
+    } catch { setHealth("DEGRADED"); stop("ROLE_OBSERVATION_REJECTED"); }
+  }
   function interactionCreated(interaction: Interaction): void {
     if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
         !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview", "cdefensor-quarantine", "cdefensor-audit", "cdefensor-bots", "cdefensor-role-audit"].includes(interaction.commandName) || !interaction.guildId) return;
@@ -204,6 +226,7 @@ export async function runGateway(
     client.on(Events.GuildCreate, guildCreated);
     client.on(Events.GuildMemberAdd, memberJoined);
     client.on(Events.GuildRoleUpdate, roleUpdated);
+    client.on(Events.GuildMemberUpdate, memberUpdated);
     client.on(Events.InteractionCreate, interactionCreated);
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
@@ -244,6 +267,7 @@ export async function runGateway(
     client.off(Events.GuildCreate, guildCreated);
     client.off(Events.GuildMemberAdd, memberJoined);
     client.off(Events.GuildRoleUpdate, roleUpdated);
+    client.off(Events.GuildMemberUpdate, memberUpdated);
     client.off(Events.InteractionCreate, interactionCreated);
   }
 }
