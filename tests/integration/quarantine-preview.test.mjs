@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
 import { previewSendRestriction, inspectQuarantinePreview } from "../../apps/gateway/dist/enforcement/quarantine-preview.js";
 import { handleQuarantinePreview } from "../../apps/gateway/dist/commands/quarantine-preview.js";
 
@@ -48,7 +53,7 @@ function fixture({ rows = [], changed = false, transferred = false, cancel = fal
     signal.throwIfAborted();
     calls.push(path);
     if (path === "/guilds/" + guild) return { id: guild, owner_id: transferred && ++guildReads === 3 ? "99" : owner };
-    if (path.endsWith("/roles")) return [{ id: guild, position: 0, permissions: "0" }, { id: "100", position: 3, permissions: "0" }];
+    if (path.endsWith("/roles")) return [{ id: guild, position: 0, permissions: "0" }, { id: "100", position: 3, permissions: "268435456" }];
     if (path.endsWith("/" + owner)) return { user: { id: owner }, roles: [] };
     if (path.endsWith("/" + bot)) return { user: { id: bot }, roles: ["100"] };
     if (path.endsWith("/" + member)) return { user: { id: member }, roles: [] };
@@ -83,7 +88,7 @@ test("command displays exact restoration privately without a mutation capability
     deferReply: async value => replies.push(value),
     editReply: async value => replies.push(value),
   };
-  await handleQuarantinePreview(interaction, f.controller.signal, () => true);
+  await handleQuarantinePreview(interaction, {}, f.controller.signal, () => true);
   assert.equal(replies[0].flags, 64);
   assert.match(replies[1].content, /allow=2048, deny=64/);
   assert.match(replies[1].content, /allow=0, deny=2112/);
@@ -91,10 +96,114 @@ test("command displays exact restoration privately without a mutation capability
   assert.deepEqual(replies[1].allowedMentions, { parse: [] });
   replies.length = 0;
   interaction.user.id = "99";
-  await handleQuarantinePreview(interaction, f.controller.signal, () => true);
+  await handleQuarantinePreview(interaction, {}, f.controller.signal, () => true);
   assert.equal(replies[1].content, "Aperçu indisponible ou refusé.");
   replies.length = 0;
   interaction.user.id = owner;
-  await handleQuarantinePreview(interaction, f.controller.signal, () => false);
+  await handleQuarantinePreview(interaction, {}, f.controller.signal, () => false);
   assert.equal(replies.length, 0);
+});
+
+function local(t) {
+  const directory = mkdtempSync(join(tmpdir(), "cdefensor-quarantine-plan-"));
+  let storage = openStorage(directory);
+  t.after(() => { storage.close(); rmSync(directory, { recursive: true, force: true }); });
+  storage.registerGuild(guild);
+  return { directory, storage: () => storage, restart() { storage.close(); storage = openStorage(directory); } };
+}
+
+test("plans retain exact absent/empty distinction across restart and reject replacement", t => {
+  const s = local(t), now = Date.now();
+  const first = s.storage().saveQuarantinePlan(guild, channel, member, owner, null, now);
+  assert.equal(first.before, null);
+  s.restart();
+  assert.deepEqual(s.storage().getQuarantinePlan(guild, first.plan_id, now), first);
+  assert.equal(s.storage().saveQuarantinePlan(guild, channel, member, owner, null, now + 1).plan_id, first.plan_id);
+  assert.throws(() => s.storage().saveQuarantinePlan(guild, channel, member, owner, { allow: "0", deny: "0" }, now + 1),
+    { message: "QUARANTINE_PLAN_CONFLICT" });
+  s.storage().discardQuarantinePlan(guild, first.plan_id, now + 1);
+  const empty = s.storage().saveQuarantinePlan(guild, channel, member, owner, { allow: "0", deny: "0" }, now + 2);
+  assert.notEqual(empty.plan_id, first.plan_id);
+  assert.deepEqual(empty.before, { allow: "0", deny: "0" });
+});
+
+test("plan bounds, tenant isolation, expiry and no-op refusal", t => {
+  const s = local(t), now = Date.now(), other = "99";
+  s.storage().registerGuild(other);
+  const first = s.storage().saveQuarantinePlan(guild, channel, member, owner, null, now);
+  assert.throws(() => s.storage().getQuarantinePlan(other, first.plan_id, now));
+  assert.throws(() => s.storage().discardQuarantinePlan(other, first.plan_id, now));
+  assert.throws(() => s.storage().saveQuarantinePlan(guild, channel, "42", owner, { allow: "0", deny: "2048" }, now));
+  for (let i = 1; i <= 31; i++) s.storage().saveQuarantinePlan(guild, channel, String(i), owner, null, now);
+  assert.throws(() => s.storage().saveQuarantinePlan(guild, channel, "42", owner, null, now), { message: "QUARANTINE_PLAN_CAPACITY" });
+  s.storage().saveQuarantinePlan(other, channel, "42", owner, null, now);
+  assert.throws(() => s.storage().getQuarantinePlan(guild, first.plan_id, now + 600000));
+  s.storage().purgeQuarantinePlans(now + 600000);
+  assert.notEqual(s.storage().saveQuarantinePlan(guild, channel, member, owner, null, now + 600000).plan_id, first.plan_id);
+});
+
+test("v7 migration preserves guild policy and creates empty plan table", t => {
+  const directory = mkdtempSync(join(tmpdir(), "cdefensor-quarantine-migration-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
+  try {
+    for (const migration of ["001_guilds.sql", "002_guild_exemptions.sql", "003_member_policies.sql",
+      "004_member_events.sql", "005_member_observations.sql", "006_incident_reviews.sql", "007_manual_timeouts.sql"]) {
+      db.exec(readFileSync(new URL("../../database/migrations/" + migration, import.meta.url), "utf8"));
+    }
+    db.prepare("INSERT INTO guilds VALUES (?)").run(guild);
+    db.exec("PRAGMA user_version = 7");
+  } finally { db.close(); }
+  const storage = openStorage(directory);
+  try {
+    assert.equal(storage.getMemberPolicy(guild).raid_mode, "disabled");
+    const plan = storage.saveQuarantinePlan(guild, channel, member, owner, null);
+    assert.equal(storage.getQuarantinePlan(guild, plan.plan_id).before, null);
+  } finally { storage.close(); }
+});
+
+async function operate(s, operation, id, rows = [], actor = owner, patch = {}) {
+  const f = fixture({ rows }), replies = [];
+  const rest = { async get(path, options) {
+    const value = await f.rest.get(path, options);
+    if (path.endsWith("/roles")) {
+      if (patch.admin) value[0].permissions = "8";
+      if (patch.noManage) value[1].permissions = "0";
+    }
+    return value;
+  } };
+  const interaction = {
+    inGuild: () => true, guildId: guild, user: { id: actor }, locale: "fr",
+    client: { user: { id: bot }, rest },
+    options: { getString: name => ({ operation, id, member: id ? null : member, channel: id ? null : channel })[name] },
+    deferReply: async value => replies.push(value),
+    editReply: async value => replies.push(value),
+  };
+  await handleQuarantinePreview(interaction, s.storage(), f.controller.signal, () => true);
+  return replies[1].content;
+}
+
+test("owner saves and compares without writing Discord; divergent bits are conflicts", async t => {
+  const s = local(t);
+  const saved = await operate(s, "save", null);
+  const id = saved.match(/[0-9a-f]{8}-[0-9a-f-]{27}/)?.[0];
+  assert.ok(id, saved);
+  s.restart();
+  assert.match(await operate(s, "check", id), /Règle précédente inchangée/);
+  assert.match(await operate(s, "check", id, [overwrite(0, 2048)]), /effet non attribué/);
+  assert.match(await operate(s, "check", id, [overwrite(64, 2048)]), /Conflit/);
+  assert.match(await operate(s, "check", id, [], "99"), /refusé/);
+  assert.match(await operate(s, "discard", id), /Plan supprimé localement/);
+  assert.throws(() => s.storage().getQuarantinePlan(guild, id));
+});
+
+test("save refuses trusted target, administrator, missing ManageRoles or non-owner", async t => {
+  const s = local(t);
+  s.storage().setExemption(guild, "member", member, true);
+  assert.match(await operate(s, "save", null), /refusé/);
+  s.storage().setExemption(guild, "member", member, false);
+  assert.match(await operate(s, "save", null, [], owner, { admin: true }), /refusé/);
+  assert.match(await operate(s, "save", null, [], owner, { noManage: true }), /refusé/);
+  assert.match(await operate(s, "save", null, [], "99"), /refusé/);
+  assert.match(await operate(s, "save", null), /Plan local enregistré/);
 });

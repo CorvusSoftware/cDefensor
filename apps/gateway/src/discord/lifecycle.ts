@@ -155,7 +155,7 @@ export async function runGateway(
             handleIncidents(interaction, storage, controller.signal, current) :
             interaction.commandName === "cdefensor-timeout" ?
               handleManualTimeout(interaction, storage, config.manualTimeoutGuild, controller.signal, current) :
-              handleQuarantinePreview(interaction, controller.signal, current);
+              handleQuarantinePreview(interaction, storage, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })
       .finally(() => { accessTask = undefined; accessAbort = undefined; });
@@ -178,7 +178,7 @@ export async function runGateway(
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
     retentionTimer = setInterval(() => {
-      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); }
+      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); storage.purgeQuarantinePlans(); }
       catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
     }, 60_000);
     if (signal.aborted) stop(null);

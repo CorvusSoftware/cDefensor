@@ -1,9 +1,9 @@
 {
   "name": "cdefensor-quarantine-preview",
-  "description": "Preview a reversible member send restriction (no changes)",
+  "description": "Preview, save or check a local send restriction plan",
   "description_localizations": {
-    "fr": "Prévisualiser une restriction réversible d'envoi (sans modification)",
-    "de": "Umkehrbare Sendebeschränkung für ein Mitglied ansehen (keine Änderung)"
+    "fr": "Prévisualiser, enregistrer ou vérifier un plan de restriction local",
+    "de": "Lokalen Sendebeschränkungsplan ansehen, speichern oder prüfen"
   },
   "type": 1,
   "default_member_permissions": "8",
@@ -16,13 +16,55 @@
   "options": [
     {
       "type": 3,
+      "name": "operation",
+      "description": "Preview, save, check or discard (default preview)",
+      "description_localizations": {
+        "fr": "Aperçu, enregistrement, contrôle ou suppression (aperçu par défaut)",
+        "de": "Vorschau, speichern, prüfen oder verwerfen (Standard Vorschau)"
+      },
+      "choices": [
+        {
+          "name": "Preview",
+          "value": "preview",
+          "name_localizations": {
+            "fr": "Aperçu",
+            "de": "Vorschau"
+          }
+        },
+        {
+          "name": "Save",
+          "value": "save",
+          "name_localizations": {
+            "fr": "Enregistrer",
+            "de": "Speichern"
+          }
+        },
+        {
+          "name": "Check",
+          "value": "check",
+          "name_localizations": {
+            "fr": "Contrôler",
+            "de": "Prüfen"
+          }
+        },
+        {
+          "name": "Discard",
+          "value": "discard",
+          "name_localizations": {
+            "fr": "Supprimer",
+            "de": "Verwerfen"
+          }
+        }
+      ]
+    },
+    {
+      "type": 3,
       "name": "member",
       "description": "Exact member ID",
       "description_localizations": {
         "fr": "ID exact du membre",
         "de": "Exakte Mitglieds-ID"
       },
-      "required": true,
       "min_length": 1,
       "max_length": 20
     },
@@ -34,9 +76,19 @@
         "fr": "ID exact du salon textuel",
         "de": "Exakte Textkanal-ID"
       },
-      "required": true,
       "min_length": 1,
       "max_length": 20
+    },
+    {
+      "type": 3,
+      "name": "id",
+      "description": "Plan UUID for check or discard",
+      "description_localizations": {
+        "fr": "UUID du plan pour contrôler ou supprimer",
+        "de": "Plan-UUID zum Prüfen oder Verwerfen"
+      },
+      "min_length": 36,
+      "max_length": 36
     }
   ]
 }

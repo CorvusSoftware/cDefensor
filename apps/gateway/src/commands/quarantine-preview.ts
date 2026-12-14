@@ -1,14 +1,17 @@
 import { MessageFlags } from "discord.js";
 import type { ChatInputCommandInteraction } from "discord.js";
-import { inspectQuarantinePreview } from "../enforcement/quarantine-preview.js";
+import { inspectQuarantinePreview, compareRestriction } from "../enforcement/quarantine-preview.js";
+import { isSnowflake, isUuidV4 } from "../identifiers.js";
+import { isGuildOwner } from "../permissions/access.js";
+import type { openStorage } from "../persistence/storage.js";
 
 const messages = {
-  en: { unavailable: "Preview unavailable or denied.", previous: "Previous SendMessages overwrite", before: "Previous overwrite / exact restoration", planned: "Proposed overwrite", absent: "Absent", allow: "Allow", deny: "Deny", remove: "No overwrite (remove newly created overwrite on restoration)", unchanged: "Already denied; no change proposed.", scope: "Preview only, not authorization or effective permission assessment. One text channel, no threads. No Discord write. Future restoration requires a fresh conflict check." },
-  fr: { unavailable: "Aperçu indisponible ou refusé.", previous: "Règle SendMessages précédente", before: "Règle précédente / restauration exacte", planned: "Règle proposée", absent: "Absente", allow: "Autoriser", deny: "Refuser", remove: "Aucune règle (supprimer la règle créée lors de la restauration)", unchanged: "Déjà refusé ; aucun changement proposé.", scope: "Aperçu uniquement, ni autorisation ni calcul des permissions effectives. Un salon textuel, hors fils. Aucune écriture Discord. Une future restauration exige un nouveau contrôle de conflit." },
-  de: { unavailable: "Vorschau nicht verfügbar oder verweigert.", previous: "Vorherige SendMessages-Regel", before: "Vorherige Regel / exakte Wiederherstellung", planned: "Vorgeschlagene Regel", absent: "Nicht gesetzt", allow: "Erlauben", deny: "Verweigern", remove: "Keine Regel (neu erstellte Regel bei Wiederherstellung entfernen)", unchanged: "Bereits verweigert; keine Änderung vorgeschlagen.", scope: "Nur Vorschau, keine Autorisierung oder Berechnung effektiver Rechte. Ein Textkanal, keine Threads. Kein Discord-Schreibzugriff. Wiederherstellung erfordert eine neue Konfliktprüfung." },
+  en: { saved: "Saved local plan (10 min)", discarded: "Plan discarded locally.", matches_proposed: "Observed overwrite matches proposal; effect not attributed.", conflict: "Conflict: observed overwrite differs from both states.", unavailable: "Preview unavailable or denied.", previous: "Previous SendMessages overwrite", before: "Previous overwrite / exact restoration", planned: "Proposed overwrite", absent: "Absent", allow: "Allow", deny: "Deny", remove: "No overwrite (remove newly created overwrite on restoration)", unchanged: "Already denied; no change proposed.", stable: "Previous overwrite unchanged.", scope: "Preview only, not authorization or effective permission assessment. One text channel, no threads. No Discord write. Future restoration requires a fresh conflict check." },
+  fr: { saved: "Plan local enregistré (10 min)", discarded: "Plan supprimé localement.", matches_proposed: "Règle observée identique à la proposition ; effet non attribué.", conflict: "Conflit : règle observée différente des deux états.", unavailable: "Aperçu indisponible ou refusé.", previous: "Règle SendMessages précédente", before: "Règle précédente / restauration exacte", planned: "Règle proposée", absent: "Absente", allow: "Autoriser", deny: "Refuser", remove: "Aucune règle (supprimer la règle créée lors de la restauration)", unchanged: "Déjà refusé ; aucun changement proposé.", stable: "Règle précédente inchangée.", scope: "Aperçu uniquement, ni autorisation ni calcul des permissions effectives. Un salon textuel, hors fils. Aucune écriture Discord. Une future restauration exige un nouveau contrôle de conflit." },
+  de: { saved: "Lokaler Plan gespeichert (10 Min.)", discarded: "Plan lokal verworfen.", matches_proposed: "Beobachtete Regel entspricht dem Vorschlag; Wirkung nicht zugeordnet.", conflict: "Konflikt: Beobachtete Regel weicht von beiden Zuständen ab.", unavailable: "Vorschau nicht verfügbar oder verweigert.", previous: "Vorherige SendMessages-Regel", before: "Vorherige Regel / exakte Wiederherstellung", planned: "Vorgeschlagene Regel", absent: "Nicht gesetzt", allow: "Erlauben", deny: "Verweigern", remove: "Keine Regel (neu erstellte Regel bei Wiederherstellung entfernen)", unchanged: "Bereits verweigert; keine Änderung vorgeschlagen.", stable: "Vorherige Regel unverändert.", scope: "Nur Vorschau, keine Autorisierung oder Berechnung effektiver Rechte. Ein Textkanal, keine Threads. Kein Discord-Schreibzugriff. Wiederherstellung erfordert eine neue Konfliktprüfung." },
 };
 
-export async function handleQuarantinePreview(interaction: ChatInputCommandInteraction,
+export async function handleQuarantinePreview(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
   signal: AbortSignal, current: () => boolean): Promise<void> {
   const language = interaction.locale === "fr" ? messages.fr : interaction.locale === "de" ? messages.de : messages.en;
   const guildId = interaction.guildId, bot = interaction.client.user;
@@ -17,21 +20,50 @@ export async function handleQuarantinePreview(interaction: ChatInputCommandInter
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   let content = language.unavailable;
   try {
-    const member = interaction.options.getString("member", true);
-    const channel = interaction.options.getString("channel", true);
+    const operation = interaction.options.getString("operation") ?? "preview";
+    const member = interaction.options.getString("member") ?? null;
+    const channel = interaction.options.getString("channel") ?? null;
+    const id = interaction.options.getString("id") ?? null;
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-    const plan = await inspectQuarantinePreview(interaction.client.rest, guildId, channel,
-      member, interaction.user.id, bot.id, bounded);
-    bounded.throwIfAborted();
-    if (!current()) return;
-    const mask = (value: { allow: string; deny: string }) => "allow=" + value.allow + ", deny=" + value.deny;
-    content = [
+    const actor = interaction.user.id, rest = interaction.client.rest;
+    if (!["preview", "save", "check", "discard"].includes(operation)) throw new Error("QUARANTINE_DENIED");
+    if (operation === "check" || operation === "discard") {
+      if (!isUuidV4(id) || member !== null || channel !== null ||
+          !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("QUARANTINE_DENIED");
+      const saved = storage.getQuarantinePlan(guildId, id);
+      if (operation === "discard") {
+        bounded.throwIfAborted();
+        if (!current()) return;
+        storage.discardQuarantinePlan(guildId, id);
+        content = language.discarded;
+      } else {
+        const live = await inspectQuarantinePreview(rest, guildId, saved.channel_id, saved.member_id, actor, bot.id, bounded);
+        bounded.throwIfAborted();
+        if (!current()) return;
+        storage.getQuarantinePlan(guildId, id);
+        const state = compareRestriction(saved.before, saved.planned, live.before);
+        content = [id, state === "unchanged" ? language.stable : language[state], language.scope].join("\n");
+      }
+    } else {
+      if (id !== null || !isSnowflake(member) || !isSnowflake(channel)) throw new Error("QUARANTINE_DENIED");
+      const plan = await inspectQuarantinePreview(rest, guildId, channel, member, actor, bot.id, bounded,
+        operation === "save" ? (roles, admin, manageRoles) => {
+          if (admin || !manageRoles || storage.hasExemption(guildId, "member", member) ||
+              roles.some(role => storage.hasExemption(guildId, "role", role))) throw new Error("QUARANTINE_DENIED");
+        } : undefined);
+      bounded.throwIfAborted();
+      if (!current()) return;
+      const saved = operation === "save" ? storage.saveQuarantinePlan(guildId, channel, member, actor, plan.before) : null;
+      const mask = (value: { allow: string; deny: string }) => "allow=" + value.allow + ", deny=" + value.deny;
+      content = [
+        ...(saved ? [language.saved + ": " + saved.plan_id] : []),
       language.previous + ": " + language[plan.previous],
       language.before + ": " + (plan.before === null ? language.remove : mask(plan.before)),
       language.planned + ": " + mask(plan.planned),
       ...(!plan.changed ? [language.unchanged] : []),
       language.scope,
-    ].join("\n");
+      ].join("\n");
+    }
   } catch { /* Do not disclose raw Discord responses. */ }
   if (!signal.aborted && current()) await interaction.editReply({ content, allowedMentions: { parse: [] } });
 }

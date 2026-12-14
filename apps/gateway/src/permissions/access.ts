@@ -61,6 +61,7 @@ function memberFrom(value: unknown, id: string, guildId: string, roles: Map<stri
 export async function inspectMemberAccess(
   rest: REST, guildId: string, actorId: string, targetId: string, botId: string, signal: AbortSignal,
   timeoutExempt?: (roleIds: readonly string[], target: unknown) => boolean,
+  checkRestriction?: (roleIds: readonly string[], administrator: boolean, manageRoles: boolean) => void,
 ): Promise<Access> {
   if (![guildId, actorId, targetId, botId].every(snowflake)) throw new Error("INVALID_ACCESS_CONTEXT");
   signal.throwIfAborted();
@@ -92,6 +93,10 @@ export async function inspectMemberAccess(
   const bot = memberFrom(rawBot, botId, guildId, roles);
   const belowActor = tier === "OWNER" || higher(actor.highest, target.highest, guildId);
   const hierarchy = belowActor && higher(bot.highest, target.highest, guildId) ? "BELOW" : "BLOCKED";
+  if (checkRestriction && tier === "OWNER" && hierarchy === "BELOW") {
+    checkRestriction(target.roleIds, (target.permissions & PermissionFlagsBits.Administrator) !== 0n,
+      (bot.permissions & (PermissionFlagsBits.ManageRoles | PermissionFlagsBits.Administrator)) !== 0n);
+  }
   if (!timeoutExempt) return { tier, hierarchy };
   const moderate = PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.Administrator;
   let timeout: TimeoutCheck;
