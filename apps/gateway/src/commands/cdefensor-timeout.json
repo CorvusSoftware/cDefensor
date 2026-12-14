@@ -17,13 +17,21 @@
     {
       "type": 3,
       "name": "operation",
-      "description": "Prepare, confirm, inspect or reconcile",
+      "description": "List, prepare, confirm, inspect or reconcile",
       "description_localizations": {
-        "fr": "Préparer, confirmer, consulter ou réconcilier",
-        "de": "Vorbereiten, bestätigen, prüfen oder abgleichen"
+        "fr": "Lister, préparer, confirmer, consulter ou réconcilier",
+        "de": "Auflisten, vorbereiten, bestätigen, prüfen oder abgleichen"
       },
       "required": true,
       "choices": [
+        {
+          "name": "List",
+          "value": "list",
+          "name_localizations": {
+            "fr": "Lister",
+            "de": "Auflisten"
+          }
+        },
         {
           "name": "Prepare",
           "value": "prepare",
@@ -61,12 +69,11 @@
     {
       "type": 3,
       "name": "id",
-      "description": "Incident UUID for prepare; action UUID otherwise",
+      "description": "Incident UUID, action UUID, or optional list cursor",
       "description_localizations": {
-        "fr": "UUID d'incident pour préparer ; UUID d'action sinon",
-        "de": "Vorfall-UUID für Vorbereitung; sonst Aktions-UUID"
+        "fr": "UUID d'incident, UUID d'action ou curseur de liste facultatif",
+        "de": "Vorfall-UUID, Aktions-UUID oder optionaler Listencursor"
       },
-      "required": true,
       "min_length": 36,
       "max_length": 36
     },
