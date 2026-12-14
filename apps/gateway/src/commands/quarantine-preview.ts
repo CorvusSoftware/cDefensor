@@ -48,7 +48,8 @@ export async function handleQuarantinePreview(interaction: ChatInputCommandInter
       if (id !== null || !isSnowflake(member) || !isSnowflake(channel)) throw new Error("QUARANTINE_DENIED");
       const plan = await inspectQuarantinePreview(rest, guildId, channel, member, actor, bot.id, bounded,
         operation === "save" ? (roles, admin, canEdit) => {
-          if (admin || !canEdit || storage.hasExemption(guildId, "member", member) ||
+          if (admin || !canEdit || storage.hasExemption(guildId, "channel", channel) ||
+              storage.hasExemption(guildId, "member", member) ||
               roles.some(role => storage.hasExemption(guildId, "role", role))) throw new Error("QUARANTINE_DENIED");
         } : undefined);
       bounded.throwIfAborted();

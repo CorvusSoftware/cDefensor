@@ -103,17 +103,28 @@ function assess(raw: unknown, guildId: string, channelId: string, memberId: stri
 
 export async function inspectQuarantinePreview(rest: REST, guildId: string, channelId: string,
   memberId: string, actorId: string, botId: string, signal: AbortSignal,
-  checkTarget?: (roleIds: readonly string[], administrator: boolean, manageRoles: boolean) => void) {
+  checkTarget?: (roleIds: readonly string[], administrator: boolean, manageRoles: boolean) => void,
+  recheckSubjects = false) {
   if (![guildId, channelId, memberId, actorId, botId].every(isSnowflake)) throw new Error("INVALID_QUARANTINE_CONTEXT");
   if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
-  let subjects: { target: ChannelPermissionSubject; bot: ChannelPermissionSubject; joinedAt: string | null } | undefined;
-  const access = await inspectMemberAccess(rest, guildId, actorId, memberId, botId, signal, undefined,
-    (target, bot, rawTarget) => {
-      const joined = record(rawTarget) && typeof rawTarget.joined_at === "string" ? Date.parse(rawTarget.joined_at) : NaN;
-      subjects = { target, bot, joinedAt: Number.isFinite(joined) ? new Date(joined).toISOString() : null };
-    });
-  if (access.tier !== "OWNER" || access.hierarchy !== "BELOW" || !subjects) throw new Error("QUARANTINE_DENIED");
-  const first = assess(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId, botId, subjects.target, subjects.bot);
+  async function readSubjects() {
+    let subjects: { target: ChannelPermissionSubject; bot: ChannelPermissionSubject; joinedAt: string | null } | undefined;
+    const access = await inspectMemberAccess(rest, guildId, actorId, memberId, botId, signal, undefined,
+      (target, bot, rawTarget) => {
+        const joined = record(rawTarget) && typeof rawTarget.joined_at === "string" ? Date.parse(rawTarget.joined_at) : NaN;
+        subjects = { target, bot, joinedAt: Number.isFinite(joined) ? new Date(joined).toISOString() : null };
+      });
+    if (access.tier !== "OWNER" || access.hierarchy !== "BELOW" || !subjects) throw new Error("QUARANTINE_DENIED");
+    return subjects;
+  }
+  const initial = await readSubjects();
+  const first = assess(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId, botId, initial.target, initial.bot);
+  const subjects = recheckSubjects ? await readSubjects() : initial;
+  const sameSubject = (a: ChannelPermissionSubject, b: ChannelPermissionSubject) =>
+    a.permissions === b.permissions && a.roleIds.length === b.roleIds.length &&
+    [...a.roleIds].sort().join(",") === [...b.roleIds].sort().join(",");
+  if (initial.joinedAt !== subjects.joinedAt || !sameSubject(initial.target, subjects.target) ||
+      !sameSubject(initial.bot, subjects.bot)) throw new Error("QUARANTINE_CONTEXT_CHANGED");
   const second = assess(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId, botId, subjects.target, subjects.bot);
   if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
   signal.throwIfAborted();

@@ -6,9 +6,9 @@ import { isGuildOwner } from "../permissions/access.js";
 import { applyQuarantine, reviewQuarantine } from "../enforcement/quarantine-action.js";
 
 const messages = {
-  en: { denied: "Restriction unavailable or denied.", empty: "No unresolved restrictions.", apply_unknown: "Apply outcome unknown", applied: "Restriction applied", release_unknown: "Release outcome unknown", released: "Released", failed: "Rejected", reconciled: "Original overwrite observed", original: "Original state", proposed: "Proposed state observed; not proof of authorship", conflict: "Conflict; no write", scope: "Single root text channel. No automatic replay. Manual release required." },
-  fr: { denied: "Restriction indisponible ou refusée.", empty: "Aucune restriction non résolue.", apply_unknown: "Application incertaine", applied: "Restriction appliquée", release_unknown: "Libération incertaine", released: "Libérée", failed: "Rejetée", reconciled: "Règle initiale observée", original: "État initial", proposed: "État proposé observé ; auteur non prouvé", conflict: "Conflit ; aucune écriture", scope: "Un salon textuel sans catégorie. Aucun rejeu automatique. Libération manuelle nécessaire." },
-  de: { denied: "Beschränkung nicht verfügbar oder verweigert.", empty: "Keine offenen Beschränkungen.", apply_unknown: "Anwendung ungewiss", applied: "Beschränkung angewandt", release_unknown: "Aufhebung ungewiss", released: "Aufgehoben", failed: "Abgelehnt", reconciled: "Ursprüngliche Regel beobachtet", original: "Ursprünglicher Zustand", proposed: "Vorschlag beobachtet; Urheber nicht belegt", conflict: "Konflikt; kein Schreibzugriff", scope: "Ein Textkanal ohne Kategorie. Keine automatische Wiederholung. Manuelle Aufhebung erforderlich." },
+  en: { initiated: "Apply intent", releaseIntent: "Release intent", updated: "Last recorded transition", denied: "Restriction unavailable or denied.", empty: "No unresolved restrictions.", apply_unknown: "Apply outcome unknown", applied: "Restriction applied", release_unknown: "Release outcome unknown", released: "Released", failed: "Rejected", reconciled: "Original overwrite observed", original: "Original state", proposed: "Proposed state observed; not proof of authorship", conflict: "Conflict; no write", scope: "Single root text channel. No automatic replay. Manual release required." },
+  fr: { initiated: "Intention d’application", releaseIntent: "Intention de libération", updated: "Dernière transition enregistrée", denied: "Restriction indisponible ou refusée.", empty: "Aucune restriction non résolue.", apply_unknown: "Application incertaine", applied: "Restriction appliquée", release_unknown: "Libération incertaine", released: "Libérée", failed: "Rejetée", reconciled: "Règle initiale observée", original: "État initial", proposed: "État proposé observé ; auteur non prouvé", conflict: "Conflit ; aucune écriture", scope: "Un salon textuel sans catégorie. Aucun rejeu automatique. Libération manuelle nécessaire." },
+  de: { initiated: "Anwendungsabsicht", releaseIntent: "Aufhebungsabsicht", updated: "Letzter gespeicherter Übergang", denied: "Beschränkung nicht verfügbar oder verweigert.", empty: "Keine offenen Beschränkungen.", apply_unknown: "Anwendung ungewiss", applied: "Beschränkung angewandt", release_unknown: "Aufhebung ungewiss", released: "Aufgehoben", failed: "Abgelehnt", reconciled: "Ursprüngliche Regel beobachtet", original: "Ursprünglicher Zustand", proposed: "Vorschlag beobachtet; Urheber nicht belegt", conflict: "Konflikt; kein Schreibzugriff", scope: "Ein Textkanal ohne Kategorie. Keine automatische Wiederholung. Manuelle Aufhebung erforderlich." },
 };
 
 export async function handleQuarantineAction(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
@@ -44,7 +44,13 @@ export async function handleQuarantineAction(interaction: ChatInputCommandIntera
       }
       const previous = row.before === null ? "absent" : "allow=" + row.before.allow + ", deny=" + row.before.deny;
       content = [row.action_id, row.channel_id + " / " + row.member_id, language[row.status], previous,
-        "allow=" + row.planned.allow + ", deny=" + row.planned.deny, note, language.scope].filter(Boolean).join("\n");
+        "allow=" + row.planned.allow + ", deny=" + row.planned.deny,
+        language.initiated + ": " + row.applied_by + " | " + new Date(row.created_ms).toISOString(),
+        ...(row.release_by !== null && row.release_ms !== null ? [
+          language.releaseIntent + ": " + row.release_by + " | " + new Date(row.release_ms).toISOString(),
+        ] : []),
+        language.updated + ": " + row.updated_by + " | " + new Date(row.updated_ms).toISOString(),
+        note, language.scope].filter(Boolean).join("\n");
     }
     if (!await isGuildOwner(rest, guildId, actor, bounded)) content = language.denied;
     bounded.throwIfAborted();
