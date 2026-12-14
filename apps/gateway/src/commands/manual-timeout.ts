@@ -42,31 +42,30 @@ export async function handleManualTimeout(interaction: ChatInputCommandInteracti
         ...(page.next_cursor ? [language.next + ": " + page.next_cursor] : []),
         language.scope,
       ].join("\n");
-      if (!signal.aborted && current()) await interaction.editReply({ content, allowedMentions: { parse: [] } });
-      return;
-    }
-    if (!isUuidV4(id)) throw new Error("TIMEOUT_DENIED");
-    let row;
-    if (op === "prepare") {
-      const source = storage.getTimeoutSource(guildId, id, Date.now());
-      if (source.member_id !== member) throw new Error("TIMEOUT_DENIED");
-      const previous = await inspectTimeoutTarget(rest, storage, guildId, actor, bot.id, source.member_id, source.joined_at, bounded);
+    } else {
+      if (!isUuidV4(id)) throw new Error("TIMEOUT_DENIED");
+      let row;
+      if (op === "prepare") {
+        const source = storage.getTimeoutSource(guildId, id, Date.now());
+        if (source.member_id !== member) throw new Error("TIMEOUT_DENIED");
+        const previous = await inspectTimeoutTarget(rest, storage, guildId, actor, bot.id, source.member_id, source.joined_at, bounded);
+        bounded.throwIfAborted();
+        if (!current()) return;
+        row = storage.prepareManualTimeout(guildId, id, actor, previous, Date.now());
+      } else {
+        row = storage.getManualTimeout(guildId, id);
+        if (op === "confirm") row = await executeManualTimeout(rest, storage, row, actor, bot.id, bounded, current);
+        if (op === "reconcile") row = await reconcileManualTimeout(rest, storage, row, actor, bounded, current);
+      }
       bounded.throwIfAborted();
       if (!current()) return;
-      row = storage.prepareManualTimeout(guildId, id, actor, previous, Date.now());
-    } else {
-      row = storage.getManualTimeout(guildId, id);
-      if (op === "confirm") row = await executeManualTimeout(rest, storage, row, actor, bot.id, bounded, current);
-      if (op === "reconcile") row = await reconcileManualTimeout(rest, storage, row, actor, bounded, current);
+      if (!await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("TIMEOUT_DENIED");
+      content = [language[row.status], row.action_id, row.member_id,
+        language.previous + ": " + (row.previous_until ?? language.none),
+        language.requested + ": " + (row.requested_until ?? language.none),
+        ...(row.outcome === "MATCHED" ? [language.matched] : row.outcome === "UNCONFIRMED" ? [language.unconfirmed] : []),
+        language.scope].join("\n");
     }
-    bounded.throwIfAborted();
-    if (!current()) return;
-    if (!await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("TIMEOUT_DENIED");
-    content = [language[row.status], row.action_id, row.member_id,
-      language.previous + ": " + (row.previous_until ?? language.none),
-      language.requested + ": " + (row.requested_until ?? language.none),
-      ...(row.outcome === "MATCHED" ? [language.matched] : row.outcome === "UNCONFIRMED" ? [language.unconfirmed] : []),
-      language.scope].join("\n");
   } catch { /* No raw errors or private data. */ }
   if (!signal.aborted && current()) await interaction.editReply({ content, allowedMentions: { parse: [] } });
 }

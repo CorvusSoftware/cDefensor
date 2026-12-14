@@ -202,6 +202,10 @@ test("recovery listing is bounded, cursor-scoped and includes only unresolved ro
       insert.run(id, randomUUID(), guild, String(100 + i), s.raw.joined_at, owner, now - 1000 + i,
         "unknown", new Date(now + 60000).toISOString());
     }
+    const pending = randomUUID();
+    ids.push(pending);
+    insert.run(pending, randomUUID(), guild, "200", s.raw.joined_at, owner, now, "pending", null);
+    insert.run(randomUUID(), randomUUID(), guild, "201", s.raw.joined_at, owner, now - 120001, "pending", null);
     foreign = randomUUID();
     insert.run(foreign, randomUUID(), other, "123", s.raw.joined_at, owner, now, "pending", null);
   } finally { db.close(); }
