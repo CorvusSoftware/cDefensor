@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -452,6 +453,38 @@ test("grant context scopes sensitive changes to the retained guild, role and pol
   }
 });
 
+function arrival(storage, { server = guild, member = memberId, time = joined, bot = true, threshold = false } = {}) {
+  storage.recordMemberObservation({ schema_version: 1, kind: "member_joined", event_id: randomUUID(),
+    guild_id: server, member_id: member, occurred_at: new Date(time).toISOString(), is_bot: bot },
+    { proposeRaidReview: () => threshold, classifyRaidReview: () => "moderate" }, observed);
+}
+
+test("sensitive grants link only the exact retained bot membership and revision", t => {
+  const storage = setup(t).storage();
+  storage.setMemberPolicy(other, 1, "observe", 2, 60);
+  function grant(member, severity = "critical", roleId = role) {
+    storage.recordMemberRoleChange(guild, member, roleId, joined, "add", observed,
+      { mask: "8", classify: () => severity });
+    const id = storage.listMemberRoleObservations(guild, member, now).find(row => row.role_id === roleId).observation_id;
+    return (at = now) => storage.getRoleGrantContext(guild, id, at).bot_incident_id;
+  }
+  const link = grant(memberId, "elevated");
+  arrival(storage, { server: other });
+  arrival(storage, { time: joined - 1 });
+  arrival(storage, { member: "25", bot: false, threshold: true });
+  assert.equal(grant("25")(), null);
+  assert.equal(link(), null);
+  arrival(storage, { threshold: true });
+  assert.ok(storage.listIncidentReviews(guild, now).some(row =>
+    row.incident_id === link() && row.reason_code === "RAID_THRESHOLD_EXCEEDED"));
+  assert.equal(storage.getIncidentSource(guild, link(), now).member_id, memberId);
+  assert.equal(link(joined + 86400000), null);
+  assert.equal(grant(memberId, "other", "43")(), null);
+  storage.setMemberPolicy(guild, 2, "observe", 3, 60);
+  assert.equal(grant(memberId, "critical", "44")(), null);
+  assert.ok(link());
+});
+
 test("context-member returns five closest matches privately and denies stale ownership or invalid evidence", async t => {
   const storage = setup(t).storage();
   const definition = JSON.parse(readFileSync(new URL("../../apps/gateway/src/commands/cdefensor-role-audit.json", import.meta.url), "utf8"));
@@ -475,7 +508,11 @@ test("context-member returns five closest matches privately and denies stale own
     assert.ok(replies[1].content.length <= 2000);
     return replies[1].content;
   }
+  arrival(storage);
+  const incident = storage.listIncidentReviews(guild, now)[0].incident_id;
   const content = await run();
+  assert.ok(content.includes("Incident lié à l’arrivée du bot | " + incident));
+  assert.ok((await run({ match: false, locale: "en" })).includes("Bot arrival incident | " + incident));
   assert.deepEqual(content.match(/-\d+ ms/g), ["-1 ms", "-2 ms", "-3 ms", "-4 ms", "-5 ms"]);
   assert.match(content, /cinq correspondances/);
   assert.ok(!content.includes(memberId));
@@ -484,6 +521,7 @@ test("context-member returns five closest matches privately and denies stale own
   for (const options of [{ transfer: true }, { actor: "11" }, { cursor: "bad" }, { match: "true" }]) {
     const reply = await run(options);
     assert.match(reply, /refusé/);
+    assert.ok(!reply.includes(incident));
     assert.doesNotMatch(reply, /Signal critique/);
   }
 });

@@ -78,6 +78,11 @@ export function roleObservations(db: DatabaseSync,
     SELECT * FROM member_role_observations WHERE guild_id = ? AND observation_id = ?
       AND observed_ms > ? AND observed_ms <= ?
   `);
+  const botArrival = db.prepare(`
+    SELECT o.incident_id FROM member_events e JOIN member_observations o USING (event_id)
+    WHERE e.guild_id = ? AND e.member_id = ? AND e.occurred_at = ? AND e.policy_revision = ?
+      AND e.is_bot = 1 AND o.decided_at <= ?
+  `);
   const repeatsMember = db.prepare(`
     SELECT 1 FROM member_role_observations WHERE guild_id = ? AND member_id = ? AND role_id = ?
       AND observation_id <> ? AND direction = ? AND observed_ms BETWEEN ? AND ? LIMIT 1
@@ -162,7 +167,13 @@ export function roleObservations(db: DatabaseSync,
       if (grant.direction !== "add" || grant.role_mask === null) return null;
       const changes = sensitiveChanges.all(guildId, grant.role_id, grant.policy_revision,
         earliest, now, grant.observed_ms).map(decode);
-      return { mask: grant.role_mask, observed_ms: grant.observed_ms, changes };
+      // Match the exact membership, including bots that triggered a raid threshold.
+      const arrival = grant.joined_ms > earliest && (grant.severity === "critical" || grant.severity === "elevated")
+        ? botArrival.get(guildId, grant.member_id, new Date(grant.joined_ms).toISOString(),
+          grant.policy_revision, new Date(now).toISOString()) : undefined;
+      if (arrival && !isUuidV4(arrival.incident_id)) throw new Error("ROLE_OBSERVATION_UNAVAILABLE");
+      return { mask: grant.role_mask, observed_ms: grant.observed_ms, changes,
+        bot_incident_id: arrival?.incident_id ?? null };
     },
     getMemberRoleObservation(guildId: string, id: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isUuidV4(id)) throw new Error("INVALID_ROLE_OBSERVATION");

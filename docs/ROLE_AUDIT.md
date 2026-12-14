@@ -51,3 +51,9 @@ Les deux observations doivent dater des dernières 24 h et concerner le même se
 La réponse affiche les cinq correspondances les plus proches et signale tout dépassement de cette limite. À distance égale, la réception la plus récente puis l’UUID décroissant départagent les résultats. Chaque ligne donne l’UUID du changement, sa gravité, l’écart signé et les masques avant et après. Utiliser cet UUID avec `inspect` pour examiner le changement.
 
 Les observations peuvent être incomplètes. Le rapprochement ne prouve ni l’identité de l’auteur, ni un lien causal, ni la conservation du rôle ou les droits effectifs du membre. Il ne déclenche aucune sanction. Avant utilisation réelle, reconstruire le module natif Guard avec le Gateway et enregistrer la commande mise à jour dans un environnement autorisé.
+
+### Retrouver l’incident d’arrivée d’un bot
+
+Pour une attribution classée `critical` ou `elevated`, `context-member` affiche aussi l’UUID de l’incident d’arrivée du bot lorsqu’il est disponible. Pour examiner cette arrivée, utiliser `/cdefensor-incidents operation:audit id:<UUID>`. L’incident peut porter le motif de franchissement du seuil d’arrivées si le bot a déclenché ce seuil.
+
+Le serveur, le membre, la date d’arrivée à la milliseconde et la révision de politique doivent correspondre. Une nouvelle arrivée du même bot reste distincte. La fenêtre de 60 s ne concerne que les changements de permissions. Le lien vers l’incident peut apparaître sans changement de permissions et disparaît dès que l’arrivée atteint 24 h, même si l’attribution est encore visible. Son absence ne permet pas de conclure que le membre est humain. L’auteur éventuel de l’ajout du bot et celui de l’attribution du rôle peuvent être différents.
