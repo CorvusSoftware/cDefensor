@@ -22,6 +22,7 @@ const MIGRATIONS = [
   new URL("../../../../database/migrations/009_quarantine_actions.sql", import.meta.url),
   new URL("../../../../database/migrations/010_incident_triage.sql", import.meta.url),
   new URL("../../../../database/migrations/011_bot_arrival_observations.sql", import.meta.url),
+  new URL("../../../../database/migrations/012_bot_allowlist.sql", import.meta.url),
 ];
 type RaidMode = "disabled" | "observe";
 function isRaidMode(value: unknown): value is RaidMode {
@@ -86,7 +87,7 @@ function openGuildStorage(directory: string) {
         if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) {
           throw new Error("UNRECOGNIZED_DATABASE");
         }
-      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12) {
         throw new Error("UNSUPPORTED_SCHEMA_VERSION");
       }
       // Only fixed versioned files are executed, in one transaction.
@@ -95,7 +96,7 @@ function openGuildStorage(directory: string) {
         if (!migration) throw new Error("UNSUPPORTED_SCHEMA_VERSION");
         db.exec(readFileSync(migration, "utf8"));
       }
-      db.exec("PRAGMA user_version = 11");
+      db.exec("PRAGMA user_version = 12");
       if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("STORAGE_INTEGRITY_FAILED");
       if (db.prepare("SELECT 1 FROM guilds LEFT JOIN member_policies USING (guild_id) WHERE policy_revision IS NULL LIMIT 1").get()) {
         throw new Error("STORAGE_INTEGRITY_FAILED");
@@ -142,8 +143,58 @@ function openGuildStorage(directory: string) {
       if (!isSnowflake(guildId) || !find.get(guildId)) throw new Error("INVALID_GUILD_ID");
       return decodePolicy(guildId, readPolicy.get(guildId));
     }
+    const readBots = db.prepare("SELECT bot_id FROM guild_allowed_bots WHERE guild_id = ? ORDER BY bot_id LIMIT 33");
+    const hasBot = db.prepare("SELECT 1 FROM guild_allowed_bots WHERE guild_id = ? AND bot_id = ?");
+    const addBot = db.prepare("INSERT INTO guild_allowed_bots VALUES (?, ?) ON CONFLICT DO NOTHING");
+    const removeBot = db.prepare("DELETE FROM guild_allowed_bots WHERE guild_id = ? AND bot_id = ?");
+    const reviseBots = db.prepare(`
+      UPDATE member_policies SET bot_allowlist_enabled = ?, policy_revision = policy_revision + 1
+      WHERE guild_id = ? AND policy_revision = ? AND policy_revision < 9007199254740991
+    `);
+    function botMode(guildId: string): boolean {
+      const row = readPolicy.get(guildId);
+      if (!row || (row.bot_allowlist_enabled !== 0 && row.bot_allowlist_enabled !== 1)) throw new Error("BOT_POLICY_UNAVAILABLE");
+      return row.bot_allowlist_enabled === 1;
+    }
+    function getBotPolicy(guildId: string) {
+      const policy = getMemberPolicy(guildId);
+      const ids = readBots.all(guildId).map(row => {
+        if (!isSnowflake(row.bot_id)) throw new Error("BOT_POLICY_UNAVAILABLE");
+        return row.bot_id;
+      });
+      if (ids.length > 32) throw new Error("BOT_POLICY_UNAVAILABLE");
+      return { revision: policy.policy_revision, enabled: botMode(guildId), ids };
+    }
+    function inspectBotPolicy(guildId: string, botId: string): "not_evaluated" | "listed" | "unlisted" {
+      if (!isSnowflake(guildId) || !isSnowflake(botId)) throw new Error("BOT_POLICY_UNAVAILABLE");
+      return !botMode(guildId) ? "not_evaluated" : hasBot.get(guildId, botId) ? "listed" : "unlisted";
+    }
     return {
-      ...memberEventJournal(db, getMemberPolicy),
+      ...memberEventJournal(db, getMemberPolicy, inspectBotPolicy),
+      getBotPolicy,
+      setBotPolicy(guildId: string, revision: number, operation: "enable" | "disable" | "add" | "remove", botId: string | null) {
+        if (!integerIn(revision, 1, Number.MAX_SAFE_INTEGER) ||
+            !["enable", "disable", "add", "remove"].includes(operation) ||
+            (operation === "add" || operation === "remove" ? !isSnowflake(botId) : botId !== null)) {
+          throw new Error("INVALID_BOT_POLICY");
+        }
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const previous = getBotPolicy(guildId);
+          if (previous.revision !== revision) throw new Error("POLICY_REVISION_CONFLICT");
+          const enabled = operation === "enable" ? true : operation === "disable" ? false : previous.enabled;
+          if (operation === "add" && isSnowflake(botId)) {
+            if (!previous.ids.includes(botId) && previous.ids.length === 32) throw new Error("BOT_POLICY_LIMIT");
+            addBot.run(guildId, botId);
+          } else if (operation === "remove" && isSnowflake(botId)) {
+            removeBot.run(guildId, botId);
+          }
+          if (reviseBots.run(Number(enabled), guildId, revision).changes !== 1) throw new Error("POLICY_REVISION_CONFLICT");
+          const result = getBotPolicy(guildId);
+          db.exec("COMMIT");
+          return result;
+        } catch (error) { db.exec("ROLLBACK"); throw error; }
+      },
       ...incidentReviews(db),
       ...manualTimeouts(db),
       ...quarantinePlans(db),

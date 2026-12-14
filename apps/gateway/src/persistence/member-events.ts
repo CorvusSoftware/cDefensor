@@ -10,6 +10,7 @@ const RETENTION_MS = 24 * 60 * 60 * 1000;
 export function memberEventJournal(
   db: DatabaseSync,
   getPolicy: (guildId: string) => { raid_mode: "disabled" | "observe"; policy_revision: number; join_threshold: number; window_seconds: number },
+  inspectBotPolicy: (guildId: string, botId: string) => "not_evaluated" | "listed" | "unlisted",
 ) {
   const prune = db.prepare("DELETE FROM member_events WHERE occurred_at <= ?");
   const find = db.prepare("SELECT event_id, is_bot FROM member_events WHERE guild_id = ? AND member_id = ? AND occurred_at = ?");
@@ -28,8 +29,8 @@ export function memberEventJournal(
   const observe = db.prepare(`
     INSERT INTO member_observations
       (incident_id, decision_id, event_id, decided_at, recommendation, reason_code,
-       observed_members, join_threshold, window_seconds, severity)
-    VALUES (?, ?, ?, ?, 'review', ?, ?, ?, ?, ?)
+       observed_members, join_threshold, window_seconds, severity, bot_policy_status)
+    VALUES (?, ?, ?, ?, 'review', ?, ?, ?, ?, ?, ?)
   `);
   function cutoff(now: number): string {
     if (!Number.isSafeInteger(now) || now < RETENTION_MS) throw new Error("INVALID_EVENT_CLOCK");
@@ -83,6 +84,7 @@ export function memberEventJournal(
           if (typeof review !== "boolean") throw new Error("INVALID_GUARD_RESPONSE");
           const severity = review ? guard.classifyRaidReview(counts.after_count, policy.join_threshold, policy.window_seconds) : null;
           if (review && severity !== "moderate" && severity !== "elevated") throw new Error("INVALID_GUARD_RESPONSE");
+          const botStatus = event.is_bot ? inspectBotPolicy(event.guild_id, event.member_id) : "not_evaluated";
           const current = getPolicy(event.guild_id);
           if (current.raid_mode !== "observe" || current.policy_revision !== policy.policy_revision) {
             throw new Error("STALE_MEMBER_POLICY");
@@ -93,7 +95,7 @@ export function memberEventJournal(
             observe.run(randomUUID(), randomUUID(), event.event_id, end,
               review ? "RAID_THRESHOLD_EXCEEDED" : "BOT_ARRIVAL_OBSERVED",
               counts.after_count, policy.join_threshold, policy.window_seconds,
-              review ? severity : "unclassified");
+              review ? severity : "unclassified", botStatus);
           }
         }
       }

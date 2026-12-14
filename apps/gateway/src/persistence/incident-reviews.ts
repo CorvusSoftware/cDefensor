@@ -10,7 +10,7 @@ export function incidentReviews(db: DatabaseSync) {
   const list = db.prepare(`
     WITH scoped AS (
       SELECT o.incident_id, o.decided_at, o.observed_members, o.join_threshold, o.window_seconds,
-        o.reason_code, o.severity, r.action_id, r.status, e.policy_revision,
+        o.reason_code, o.severity, o.bot_policy_status, e.is_bot, r.action_id, r.status, e.policy_revision,
         max(300, o.window_seconds) AS group_seconds,
         (unixepoch(o.decided_at) / max(300, o.window_seconds)) * max(300, o.window_seconds) AS group_start,
         CASE WHEN r.status IS NULL OR r.status = 'pending' THEN 0 ELSE 1 END AS review_rank,
@@ -106,6 +106,8 @@ export function incidentReviews(db: DatabaseSync) {
           (row.reason_code === "RAID_THRESHOLD_EXCEEDED" && row.observed_members !== row.join_threshold) ||
           (row.reason_code === "BOT_ARRIVAL_OBSERVED" && row.severity !== "unclassified") ||
           (row.severity !== "unclassified" && row.severity !== "moderate" && row.severity !== "elevated") ||
+          (row.bot_policy_status !== "not_evaluated" && row.bot_policy_status !== "listed" && row.bot_policy_status !== "unlisted") ||
+          (row.bot_policy_status !== "not_evaluated" && row.is_bot !== 1) ||
           typeof row.policy_revision !== "number" || !Number.isSafeInteger(row.policy_revision) || row.policy_revision < 1 ||
           typeof row.group_seconds !== "number" || row.group_seconds !== Math.max(300, row.window_seconds) ||
           typeof row.group_start !== "number" || !Number.isSafeInteger(row.group_start) || row.group_start < 0 ||
@@ -115,6 +117,7 @@ export function incidentReviews(db: DatabaseSync) {
         observed_members: row.observed_members, join_threshold: row.join_threshold, window_seconds: row.window_seconds,
         reason_code: row.reason_code === "RAID_THRESHOLD_EXCEEDED" ? "RAID_THRESHOLD_EXCEEDED" as const : "BOT_ARRIVAL_OBSERVED" as const,
         severity: row.severity === "elevated" ? "elevated" as const : row.severity === "moderate" ? "moderate" as const : "unclassified" as const,
+        bot_policy_status: row.bot_policy_status === "listed" ? "listed" as const : row.bot_policy_status === "unlisted" ? "unlisted" as const : "not_evaluated" as const,
         review: row.action_id === null ? null : result(row),
         correlation: { policy_revision: row.policy_revision, window_seconds: row.group_seconds,
           start: new Date(row.group_start * 1000).toISOString(), related_count: row.related_count } };
