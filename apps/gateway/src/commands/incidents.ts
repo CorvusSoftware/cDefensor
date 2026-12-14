@@ -3,7 +3,7 @@ import type { ChatInputCommandInteraction } from "discord.js";
 import type { openStorage } from "../persistence/storage.js";
 import { isUuidV4 } from "../identifiers.js";
 import { isGuildOwner } from "../permissions/access.js";
-import { inspectBotAddition } from "../audit/bot-add.js";
+import { inspectBotAddition } from "../audit/attribution.js";
 
 const messages = {
   en: { listed: "Bot listed", unlisted: "Bot not listed", next: "Next cursor", related: "Related observations", revision: "Revision", correlation: "Time-grouping only; not a shared attacker or action.", BOT_ARRIVAL_OBSERVED: "Bot arrival observed", RAID_THRESHOLD_EXCEEDED: "Join threshold reached", unclassified: "Unclassified", moderate: "Moderate signal", elevated: "Elevated signal", triage: "Review priority only; no proof of attack.", denied: "Only the server owner can review incidents.", unavailable: "Incident review unavailable.", empty: "No recent incidents.", pending: "Awaiting confirmation", succeeded: "Acknowledged", cancelled: "Cancelled", unreviewed: "Not reviewed", scope: "Local acknowledgement only; no Discord sanction.", action: "Action ID", members: "Observed members", conflict: "Review already resolved differently.", matched: "Possible audit match; actor ID", uncertain: "Audit attribution uncertain.", self: "Own bot action; ignored.", not_applicable: "Source is not a bot arrival.", too_early: "Audit window not yet closed. Try later.", auditScope: "Informational only; no proof of attack or authority to sanction." },
