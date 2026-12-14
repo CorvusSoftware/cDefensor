@@ -1,6 +1,6 @@
 # Architecture cible de cDefensor
 
-Statut : cible de conception, prototypes de frontière Rust N-API et Go local présents à M01, aucun runtime Discord. Le produit est un bot de défense Discord, pas un outil d'attaque ni un bot communautaire.
+Statut : cible de conception. Pour distinguer les composants effectivement implémentés des objectifs futurs, consulter la feuille de route et les guides techniques. Le produit est un bot de défense Discord, pas un outil d'attaque ni un bot communautaire.
 
 ## Frontières et dépendances
 
