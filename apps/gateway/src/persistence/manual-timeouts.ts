@@ -43,7 +43,7 @@ export function manualTimeouts(db: DatabaseSync) {
     SELECT e.member_id, e.occurred_at, e.policy_revision
     FROM member_events e JOIN member_observations o USING (event_id)
     JOIN incident_reviews r USING (incident_id) JOIN member_policies p ON p.guild_id = e.guild_id
-    WHERE e.guild_id = ? AND o.incident_id = ? AND e.is_bot = 0 AND o.reason_code = 'RAID_THRESHOLD_EXCEEDED' AND r.status = 'succeeded'
+    WHERE e.guild_id = ? AND o.incident_id = ? AND e.is_bot = 0 AND o.reason_code = 'RAID_THRESHOLD_EXCEEDED' AND r.status = 'succeeded' AND r.resolved_by = ?
       AND p.raid_mode = 'observe' AND p.policy_revision = e.policy_revision
       AND e.occurred_at > ? AND o.decided_at <= ?
   `);
@@ -66,16 +66,24 @@ export function manualTimeouts(db: DatabaseSync) {
   const expire = db.prepare("UPDATE manual_timeouts SET status = 'failed', outcome = 'EXPIRED', resolved_ms = ? WHERE status = 'pending' AND created_ms < ?");
   const prune = db.prepare("DELETE FROM manual_timeouts WHERE status IN ('failed', 'succeeded', 'reconciled') AND resolved_ms < ?");
 
-  function source(guildId: string, incidentId: string, now: number) {
-    if (!isSnowflake(guildId) || !isUuidV4(incidentId) || !Number.isSafeInteger(now)) throw new Error("TIMEOUT_UNAVAILABLE");
-    const row = eligible.get(guildId, incidentId, new Date(now - 86400000).toISOString(), new Date(now).toISOString());
+  function source(guildId: string, incidentId: string, actor: string, now: number) {
+    if (!isSnowflake(guildId) || !isUuidV4(incidentId) || !isSnowflake(actor) || !Number.isSafeInteger(now)) throw new Error("TIMEOUT_UNAVAILABLE");
+    const row = eligible.get(guildId, incidentId, actor, new Date(now - 86400000).toISOString(), new Date(now).toISOString());
     if (!row || !isSnowflake(row.member_id) || typeof row.occurred_at !== "string" ||
         typeof row.policy_revision !== "number") throw new Error("TIMEOUT_UNAVAILABLE");
     return { member_id: row.member_id, joined_at: row.occurred_at, policy_revision: row.policy_revision };
   }
-  function getManualTimeout(guildId: string, actionId: string): TimeoutAction {
+  function retained(row: TimeoutAction, now: number): TimeoutAction {
+    if (!Number.isSafeInteger(now) ||
+        (row.status === "pending" && (row.created_ms < now - 120000 || row.created_ms > now)) ||
+        (row.resolved_ms !== null && row.resolved_ms < now - 86400000)) {
+      throw new Error("TIMEOUT_UNAVAILABLE");
+    }
+    return row;
+  }
+  function getManualTimeout(guildId: string, actionId: string, now = Date.now()): TimeoutAction {
     if (!isSnowflake(guildId) || !isUuidV4(actionId)) throw new Error("TIMEOUT_UNAVAILABLE");
-    return decode(get.get(guildId, actionId));
+    return retained(decode(get.get(guildId, actionId)), now);
   }
   function purgeManualTimeouts(now = Date.now()): void {
     expire.run(now, now - 120000);
@@ -88,7 +96,9 @@ export function manualTimeouts(db: DatabaseSync) {
       if (!isSnowflake(guildId) || !Number.isSafeInteger(now) || now < 120000) {
         throw new Error("TIMEOUT_UNAVAILABLE");
       }
-      const after = cursor === null ? null : getManualTimeout(guildId, cursor);
+      if (cursor !== null && !isUuidV4(cursor)) throw new Error("TIMEOUT_UNAVAILABLE");
+      // A cursor locates the next page even if its pending action just expired.
+      const after = cursor === null ? null : decode(get.get(guildId, cursor));
       const start = after?.created_ms ?? 0;
       const rows = unresolved.all(guildId, now - 120000, now, start, start, after?.action_id ?? "").map(decode);
       const actions = rows.slice(0, 5);
@@ -96,30 +106,29 @@ export function manualTimeouts(db: DatabaseSync) {
     },
     getTimeoutSource: source,
     prepareManualTimeout(guildId: string, incidentId: string, actor: string, prior: string | null, now: number): TimeoutAction {
-      if (!isSnowflake(actor)) throw new Error("TIMEOUT_UNAVAILABLE");
-      const e = source(guildId, incidentId, now);
+      const e = source(guildId, incidentId, actor, now);
       const old = byIncident.get(guildId, incidentId);
-      if (old) return decode(old);
+      if (old) return retained(decode(old), now);
       purgeManualTimeouts(now);
       if (reserve.run(randomUUID(), incidentId, guildId, e.member_id, e.joined_at,
         e.policy_revision, actor, now, prior, guildId).changes !== 1) throw new Error("TIMEOUT_CAPACITY");
       return decode(byIncident.get(guildId, incidentId));
     },
     claimManualTimeout(guildId: string, actionId: string, actor: string, now: number): TimeoutAction {
-      const row = getManualTimeout(guildId, actionId);
-      const e = source(guildId, row.incident_id, now);
+      const row = getManualTimeout(guildId, actionId, now);
+      const e = source(guildId, row.incident_id, actor, now);
       if (e.member_id !== row.member_id || e.joined_at !== row.joined_at || e.policy_revision !== row.policy_revision ||
           claim.run(new Date(now + 60000).toISOString(), guildId, actionId, actor, now - 120000, now).changes !== 1) {
         throw new Error("TIMEOUT_STATE_CONFLICT");
       }
-      return getManualTimeout(guildId, actionId);
+      return getManualTimeout(guildId, actionId, now);
     },
     finishManualTimeout(guildId: string, actionId: string,
       status: "succeeded" | "failed" | "reconciled", outcome: "MATCHED" | "REJECTED" | "UNCONFIRMED",
       actor: string, now = Date.now()): TimeoutAction {
       if (!isSnowflake(actor) || !Number.isSafeInteger(now)) throw new Error("TIMEOUT_UNAVAILABLE");
       if (finish.run(status, outcome, actor, now, guildId, actionId).changes !== 1) throw new Error("TIMEOUT_STATE_CONFLICT");
-      return getManualTimeout(guildId, actionId);
+      return getManualTimeout(guildId, actionId, now);
     },
   };
 }
