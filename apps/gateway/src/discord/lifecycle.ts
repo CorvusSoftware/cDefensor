@@ -219,7 +219,12 @@ export async function runGateway(
     const current = () => !stopping && health === "READY" && client.isReady() &&
       client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
     if (!current()) return;
-    if (interaction.commandName === "cdefensor-audit" || interaction.commandName === "cdefensor-role-audit") {
+    let audit = interaction.commandName === "cdefensor-audit" || interaction.commandName === "cdefensor-role-audit";
+    if (interaction.commandName === "cdefensor-incidents") {
+      try { audit = interaction.options.getString("operation", true) === "audit"; }
+      catch { return; }
+    }
+    if (audit) {
       const now = performance.now();
       if (now < nextAuditAt) return;
       nextAuditAt = now + 1000;

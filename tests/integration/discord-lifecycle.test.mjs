@@ -368,6 +368,60 @@ test("audit command respects guild scope and a bounded global read cadence", asy
   } finally { s.controller.abort(); await done; }
 });
 
+test("bot audits share the global audit cooldown without blocking incident lists", async t => {
+  const s = setup(t);
+  const seed = openStorage(s.dataDirectory);
+  const time = Date.now() - 120000;
+  let id;
+  try {
+    seed.registerGuild(guildId);
+    seed.setMemberPolicy(guildId, 1, "observe", 2, 60);
+    seed.recordMemberObservation({ schema_version: 1, event_id: crypto.randomUUID(), kind: "member_joined",
+      guild_id: guildId, member_id: "42", occurred_at: new Date(time).toISOString(), is_bot: true }, s.guard, time);
+    id = seed.listIncidentReviews(guildId)[0].incident_id;
+  } finally { seed.close(); }
+  let clock = 100;
+  t.mock.method(performance, "now", () => clock);
+  const done = s.run();
+  readyGuild(s);
+  s.client.user = { id: "13" };
+  const requests = [], replies = [];
+  s.client.rest.get = async path => {
+    requests.push(path);
+    return path.endsWith("/audit-logs") ? { audit_log_entries: [] } : { id: guildId, owner_id: "11" };
+  };
+  async function send(commandName, operation) {
+    s.client.emit(Events.InteractionCreate, { isChatInputCommand: () => true, commandName,
+      inGuild: () => true, guildId, client: s.client, user: { id: "11" }, locale: "en-US",
+      options: { getString(key, required) {
+        if (key === "operation" && required && !operation) throw new Error("Missing operation");
+        if (key === "operation") return operation;
+        return key === "id" && operation === "audit" ? id : null;
+      } },
+      deferReply: async () => replies.push("deferred"), editReply: async value => replies.push(value.content) });
+    await turn();
+  }
+  try {
+    await send("cdefensor-incidents");
+    assert.equal(replies.length, 0);
+    await send("cdefensor-audit");
+    clock += 999;
+    await send("cdefensor-incidents", "audit");
+    assert.equal(requests.length, 2);
+    assert.equal(replies.length, 2);
+    await send("cdefensor-incidents", "list");
+    assert.ok(replies.at(-1).includes(id));
+    clock++;
+    await send("cdefensor-incidents", "audit");
+    assert.deepEqual(requests.slice(4), ["/guilds/" + guildId, "/guilds/" + guildId + "/audit-logs", "/guilds/" + guildId]);
+    assert.match(replies.at(-1), /Audit attribution uncertain/);
+    await send("cdefensor-role-audit", "priority");
+    await send("cdefensor-incidents", "audit");
+    assert.equal(requests.length, 7);
+    assert.equal(replies.length, 6);
+  } finally { s.controller.abort(); await done; }
+});
+
 test("gateway records only observed in-guild role permission changes and removes listener on stop", async t => {
   const s = setup(t);
   const seed = openStorage(s.dataDirectory);
