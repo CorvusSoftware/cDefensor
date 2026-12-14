@@ -58,8 +58,6 @@ jobs:
         run: npm run build --prefix apps/gateway
       - name: Exercise SQLite storage
         run: node --test tests/integration/storage.test.mjs tests/integration/gateway-startup.test.mjs
-      - name: Exercise Discord lifecycle without network
-        run: node --test tests/integration/discord-lifecycle.test.mjs
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Check Rust formatting
@@ -74,7 +72,7 @@ jobs:
           cargo build --locked --release
           cp target/release/libcdefensor_guard.so target/release/cdefensor_guard.node
       - name: Exercise TypeScript and Rust boundary
-        run: node --test tests/integration/guard.test.mjs
+        run: node --test tests/integration/guard.test.mjs tests/integration/discord-lifecycle.test.mjs
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
         with:
           go-version-file: tools/recovery/go.mod

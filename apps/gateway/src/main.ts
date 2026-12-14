@@ -1,5 +1,6 @@
 import { loadGatewayConfig } from "./configuration.js";
 import { createGatewayClient, runGateway } from "./discord/lifecycle.js";
+import { loadGuard } from "./orchestration/guard.js";
 
 const controller = new AbortController();
 const abort = () => controller.abort();
@@ -8,7 +9,7 @@ process.once("SIGINT", abort);
 
 try {
   const config = loadGatewayConfig(process.env);
-  await runGateway(config, createGatewayClient(), controller.signal, (state) => {
+  await runGateway(config, createGatewayClient(), loadGuard(), controller.signal, (state) => {
     console.log("GATEWAY_" + state);
   });
 } catch {

@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
 export interface Guard {
   validateMemberJoined(payload: string): string;
 }
@@ -17,4 +20,17 @@ export function validateMemberJoined(guard: Guard, event: unknown): string {
     throw new Error("PAYLOAD_TOO_LARGE");
   }
   return guard.validateMemberJoined(payload);
+}
+
+export function loadGuard(): Guard {
+  const require = createRequire(import.meta.url);
+  const path = fileURLToPath(new URL("../../../../engines/guard/target/release/cdefensor_guard.node", import.meta.url));
+  const addon: unknown = require(path);
+  if (!isGuard(addon)) throw new Error("GUARD_UNAVAILABLE");
+  return addon;
+}
+
+function isGuard(value: unknown): value is Guard {
+  return typeof value === "object" && value !== null &&
+    "validateMemberJoined" in value && typeof value.validateMemberJoined === "function";
 }
