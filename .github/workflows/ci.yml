@@ -47,15 +47,6 @@ jobs:
         run: npm run build --prefix apps/gateway
       - name: Install pinned Rust toolchain
         run: rustup show
-      - name: Resolve initial Cargo lockfile
-        working-directory: engines/guard
-        run: |
-          if [ ! -f Cargo.lock ]; then
-            cargo generate-lockfile
-            echo "CARGO_LOCK_BEGIN"
-            cat Cargo.lock
-            echo "CARGO_LOCK_END"
-          fi
       - name: Check Rust formatting
         working-directory: engines/guard
         run: cargo fmt --check
