@@ -1,0 +1,92 @@
+{
+  "name": "cdefensor-bots",
+  "description": "Manage the local bot observation allowlist",
+  "description_localizations": {
+    "fr": "Gérer la liste locale d'autorisation des bots observés",
+    "de": "Lokale Freigabeliste für beobachtete Bots verwalten"
+  },
+  "type": 1,
+  "default_member_permissions": "8",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 3,
+      "name": "operation",
+      "description": "Status, enable, disable, add or remove",
+      "description_localizations": {
+        "fr": "État, activer, désactiver, ajouter ou retirer",
+        "de": "Status, aktivieren, deaktivieren, hinzufügen oder entfernen"
+      },
+      "required": true,
+      "choices": [
+        {
+          "name": "Status",
+          "value": "status",
+          "name_localizations": {
+            "fr": "État",
+            "de": "Status"
+          }
+        },
+        {
+          "name": "Enable",
+          "value": "enable",
+          "name_localizations": {
+            "fr": "Activer",
+            "de": "Aktivieren"
+          }
+        },
+        {
+          "name": "Disable",
+          "value": "disable",
+          "name_localizations": {
+            "fr": "Désactiver",
+            "de": "Deaktivieren"
+          }
+        },
+        {
+          "name": "Add",
+          "value": "add",
+          "name_localizations": {
+            "fr": "Ajouter",
+            "de": "Hinzufügen"
+          }
+        },
+        {
+          "name": "Remove",
+          "value": "remove",
+          "name_localizations": {
+            "fr": "Retirer",
+            "de": "Entfernen"
+          }
+        }
+      ]
+    },
+    {
+      "type": 4,
+      "name": "revision",
+      "description": "Expected policy revision for changes",
+      "description_localizations": {
+        "fr": "Révision de politique attendue pour modifier",
+        "de": "Erwartete Richtlinienrevision für Änderungen"
+      },
+      "min_value": 1,
+      "max_value": 9007199254740991
+    },
+    {
+      "type": 3,
+      "name": "bot",
+      "description": "Exact bot ID for add/remove (preapproval)",
+      "description_localizations": {
+        "fr": "ID exact du bot à ajouter/retirer (préautorisation)",
+        "de": "Exakte Bot-ID zum Hinzufügen/Entfernen (Vorabfreigabe)"
+      },
+      "min_length": 1,
+      "max_length": 20
+    }
+  ]
+}

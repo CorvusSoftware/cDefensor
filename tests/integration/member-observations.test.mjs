@@ -194,3 +194,25 @@ test("bot observations respect mode, active time window and tenant isolation", t
   assert.deepEqual(storage.listIncidentReviews(guild, now), []);
   assert.equal(storage.listIncidentReviews(other, now)[0].reason_code, "BOT_ARRIVAL_OBSERVED");
 });
+
+test("bot allowlist decisions are revision-bound historical facts without sanction", t => {
+  const { storage, guard, directory } = setup(t);
+  storage.recordMemberObservation(event("41", { is_bot: true }), guard, now);
+  storage.setBotPolicy(guild, 2, "add", "42");
+  storage.setBotPolicy(guild, 3, "enable", null);
+  storage.recordMemberObservation(event("42", { is_bot: true }), guard, now);
+  storage.recordMemberObservation(event("43", { is_bot: true }), guard, now);
+  const rows = inspect(directory).incidents;
+  assert.equal(rows.find(x => x.member_id === "41").bot_policy_status, "not_evaluated");
+  assert.equal(rows.find(x => x.member_id === "42").bot_policy_status, "listed");
+  assert.equal(rows.find(x => x.member_id === "43").bot_policy_status, "unlisted");
+  assert.equal(rows.find(x => x.member_id === "43").reason_code, "RAID_THRESHOLD_EXCEEDED");
+  assert.ok(rows.every(x => x.recommendation === "review"));
+  storage.setBotPolicy(guild, 4, "add", "43");
+  assert.ok(storage.listIncidentReviews(guild, now).some(x => x.bot_policy_status === "unlisted"));
+  storage.recordMemberObservation(event("42", { guild_id: other, is_bot: true }), guard, now);
+  assert.equal(storage.listIncidentReviews(other, now)[0].bot_policy_status, "not_evaluated");
+  storage.setMemberPolicy(guild, 5, "disabled", 2, 60);
+  storage.recordMemberObservation(event("44", { is_bot: true }), guard, now);
+  assert.equal(inspect(directory).incidents.length, 4);
+});

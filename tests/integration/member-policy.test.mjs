@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
+import { handleBotPolicy } from "../../apps/gateway/dist/commands/bot-policy.js";
 import { handlePolicy } from "../../apps/gateway/dist/commands/policy.js";
 
 const guild = "9007199254740993", other = "18446744073709551615", owner = "10";
@@ -160,4 +161,55 @@ test("non-owner, cross-guild response, invalid settings and cancellation cannot 
     if (options.actor) assert.match(c.replies[1].content, /Seul le propriétaire/);
     if (options.cancel) assert.equal(c.replies.length, 1);
   }
+});
+
+test("bot policy defaults disabled, shares revision and survives restart", t => {
+  const { storage, directory } = setup(t);
+  assert.deepEqual(storage.getBotPolicy(guild), { revision: 1, enabled: false, ids: [] });
+  assert.equal(storage.setBotPolicy(guild, 1, "add", "42").revision, 2);
+  assert.throws(() => storage.setMemberPolicy(guild, 1, "observe", 2, 60), { message: "POLICY_REVISION_CONFLICT" });
+  assert.deepEqual(storage.setBotPolicy(guild, 2, "enable", null), { revision: 3, enabled: true, ids: ["42"] });
+  assert.deepEqual(storage.getBotPolicy(other), { revision: 1, enabled: false, ids: [] });
+  storage.close();
+  const next = openStorage(directory);
+  try {
+    assert.deepEqual(next.getBotPolicy(guild), { revision: 3, enabled: true, ids: ["42"] });
+    assert.equal(next.setBotPolicy(guild, 3, "disable", null).enabled, false);
+    assert.deepEqual(next.setBotPolicy(guild, 4, "remove", "42").ids, []);
+  } finally { next.close(); }
+});
+
+test("bot allowlist capacity and stale writes fail atomically", t => {
+  const { storage } = setup(t);
+  for (let i = 1; i <= 32; i++) storage.setBotPolicy(guild, i, "add", String(i));
+  assert.throws(() => storage.setBotPolicy(guild, 33, "add", "33"), { message: "BOT_POLICY_LIMIT" });
+  assert.throws(() => storage.setBotPolicy(guild, 1, "remove", "1"), { message: "POLICY_REVISION_CONFLICT" });
+  for (const id of ["0", "01", "18446744073709551616"]) assert.throws(() => storage.setBotPolicy(guild, 33, "add", id));
+  assert.equal(storage.getBotPolicy(guild).revision, 33);
+  assert.equal(storage.getBotPolicy(guild).ids.length, 32);
+  assert.equal(storage.setBotPolicy(guild, 33, "add", "1").ids.length, 32);
+});
+
+test("bot policy command is owner-only, private and checks current revision", async t => {
+  const { storage } = setup(t);
+  async function run(operation, revision, bot, actor = owner, transfer = false) {
+    const replies = [];
+    let reads = 0;
+    const interaction = { guildId: guild, inGuild: () => true, user: { id: actor }, locale: "fr",
+      client: { rest: { async get(path, { signal }) {
+        signal.throwIfAborted(); assert.equal(path, "/guilds/" + guild);
+        return { id: guild, owner_id: ++reads === 2 && transfer ? "99" : owner };
+      } } }, options: { getString: name => ({ operation, bot })[name], getInteger: () => revision },
+      deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
+    await handleBotPolicy(interaction, storage, new AbortController().signal, () => true);
+    assert.equal(replies[0].flags, 64);
+    assert.deepEqual(replies[1].allowedMentions, { parse: [] });
+    return replies[1].content;
+  }
+  assert.match(await run("add", 1, "42", "11"), /refusée/);
+  assert.match(await run("add", 1, "42"), /42/);
+  assert.match(await run("enable", 1, null), /révision de politique a changé/);
+  assert.match(await run("enable", 2, null), /Liste activée/);
+  assert.match(await run("status", null, null, owner, true), /refusée/);
+  assert.equal(storage.getBotPolicy(guild).revision, 3);
 });
