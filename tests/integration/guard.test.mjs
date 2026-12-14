@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+
+import { validateMemberJoined } from "../../apps/gateway/dist/orchestration/guard.js";
+
+const require = createRequire(import.meta.url);
+const guard = require("../../engines/guard/target/release/cdefensor_guard.node");
+const event = JSON.parse(readFileSync(new URL("../fixtures/member-joined.v1.json", import.meta.url), "utf8"));
+
+test("native contract preserves IDs above JavaScript safe integer range", () => {
+  assert.deepEqual(JSON.parse(validateMemberJoined(guard, event)), event);
+  const max = { ...event, member_id: "18446744073709551615" };
+  assert.deepEqual(JSON.parse(validateMemberJoined(guard, max)), max);
+});
+
+test("native contract rejects invalid events without disclosing their values", () => {
+  const invalid = [
+    { ...event, schema_version: 2 },
+    { ...event, guild_id: 123 },
+    { ...event, guild_id: "18446744073709551616" },
+    { ...event, member_id: "１２３" },
+    { ...event, occurred_at: "2026-02-30T00:00:00Z" },
+    { ...event, is_bot: "false" },
+    { ...event, unexpected: "private-value" },
+    null,
+  ];
+  for (const candidate of invalid) {
+    assert.throws(() => validateMemberJoined(guard, candidate), { message: "INVALID_EVENT" });
+  }
+  assert.throws(() => validateMemberJoined(guard, undefined), { message: "INVALID_EVENT" });
+});
+
+test("native boundary rejects malformed or oversized input and remains usable", () => {
+  assert.throws(() => guard.validateMemberJoined("{"), { message: "INVALID_JSON" });
+  assert.throws(() => guard.validateMemberJoined("a".repeat(1025)), { message: "PAYLOAD_TOO_LARGE" });
+  assert.throws(() => guard.validateMemberJoined("é".repeat(513)), { message: "PAYLOAD_TOO_LARGE" });
+  assert.throws(() => validateMemberJoined(guard, "x".repeat(1025)), { message: "PAYLOAD_TOO_LARGE" });
+  assert.deepEqual(JSON.parse(validateMemberJoined(guard, event)), event);
+});
