@@ -19,8 +19,9 @@ function decode(row: Record<string, unknown> | undefined) {
       (row.severity !== "unclassified" && !isSeverity(row.severity))) {
     throw new Error("ROLE_OBSERVATION_UNAVAILABLE");
   }
+  const severity: "unclassified" | "other" | "elevated" | "critical" = row.severity;
   return { observation_id: row.observation_id, role_id: row.role_id, observed_ms: row.observed_ms,
-    policy_revision: row.policy_revision, before_mask: row.before_mask, after_mask: row.after_mask, severity: row.severity };
+    policy_revision: row.policy_revision, before_mask: row.before_mask, after_mask: row.after_mask, severity };
 }
 
 export function roleObservations(db: DatabaseSync,
