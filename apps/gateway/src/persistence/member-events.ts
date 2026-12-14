@@ -7,6 +7,7 @@ import type { Guard } from "../orchestration/guard.js";
 type MemberEvent = ReturnType<typeof normalizeMemberJoined>;
 type ReviewGuard = Pick<Guard, "proposeRaidReview" | "classifyRaidReview">;
 const BATCH_SIZE = 16;
+const GUILD_CAPACITY = 10000;
 const PURGE_BATCH_SIZE = 256;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -22,11 +23,17 @@ export function memberEventJournal(
       SELECT rowid FROM member_events WHERE occurred_at <= ? ORDER BY occurred_at, rowid LIMIT ?
     )
   `);
+  const guildCount = db.prepare("SELECT count(*) AS n FROM member_events WHERE guild_id = ?");
+  const pruneGuildBatch = db.prepare(`
+    DELETE FROM member_events WHERE rowid IN (
+      SELECT rowid FROM member_events WHERE guild_id = ? AND occurred_at <= ? LIMIT ?
+    )
+  `);
   const find = db.prepare("SELECT event_id, is_bot FROM member_events WHERE guild_id = ? AND member_id = ? AND occurred_at = ?");
   const insert = db.prepare(`
     INSERT INTO member_events (event_id, guild_id, member_id, occurred_at, is_bot, policy_revision)
     SELECT ?, ?, ?, ?, ?, ?
-    WHERE (SELECT count(*) FROM member_events WHERE guild_id = ?) < 10000
+    WHERE (SELECT count(*) FROM member_events WHERE guild_id = ?) < ?
       AND (SELECT count(*) FROM member_events) < 100000
   `);
   const defer = db.prepare("INSERT INTO deferred_member_observations (event_id, due_at) VALUES (?, ?)");
@@ -78,9 +85,13 @@ export function memberEventJournal(
       return { status: "duplicate" as const, event_id: previous.event_id };
     }
     const write = () => insert.run(event.event_id, event.guild_id, event.member_id, event.occurred_at,
-      Number(event.is_bot), policy.policy_revision, event.guild_id);
-    if (write().changes !== 1 && (prune.run(earliest).changes === 0 || write().changes !== 1)) {
-      throw new Error("MEMBER_EVENT_JOURNAL_FULL");
+      Number(event.is_bot), policy.policy_revision, event.guild_id, GUILD_CAPACITY);
+    if (write().changes !== 1) {
+      // Only a local deletion can free a slot when both limits are reached.
+      const removed = guildCount.get(event.guild_id)?.n === GUILD_CAPACITY
+        ? pruneGuildBatch.run(event.guild_id, earliest, PURGE_BATCH_SIZE)
+        : pruneBatch.run(earliest, PURGE_BATCH_SIZE);
+      if (removed.changes === 0 || write().changes !== 1) throw new Error("MEMBER_EVENT_JOURNAL_FULL");
     }
     if (timestamp > now) defer.run(event.event_id, event.occurred_at);
     return { status: "recorded" as const, event_id: event.event_id };

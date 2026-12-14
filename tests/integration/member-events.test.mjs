@@ -146,7 +146,13 @@ test("per-guild and total journal capacities refuse new rows without eviction", 
     const later = now + 86400000;
     const fresh = event({ guild_id: other, member_id: "42", occurred_at: new Date(later).toISOString() });
     assert.equal(reopened.recordMemberJoined(fresh, later).status, "recorded");
-    assert.equal(rows(directory).length, 1);
+    const check = new DatabaseSync(join(directory, "cdefensor.sqlite"), { readOnly: true });
+    try {
+      assert.equal(check.prepare("SELECT count(*) AS n FROM member_events").get().n, 100000 - 256 + 1);
+    } finally { check.close(); }
+    assert.equal(reopened.recordMemberJoined(fresh, later).status, "duplicate");
+    reopened.purgeMemberEvents(later);
+    assert.deepEqual(rows(directory).map(row => row.event_id), [fresh.event_id]);
   } finally { reopened.close(); }
 });
 
@@ -214,3 +220,40 @@ test("WAL drops stale frames on reuse after a reader releases its snapshot", t =
     assert.ok(storage.hasGuild("42"));
   } finally { reader.close(); }
 });
+
+function checkGuildRecovery(t, globalFull) {
+  const { storage, directory } = setup(t);
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
+  try {
+    db.exec("BEGIN");
+    const insert = db.prepare("INSERT INTO member_events VALUES (?, ?, ?, ?, 0, 2)");
+    const cutoff = now - 86400000;
+    const older = new Date(cutoff - 1).toISOString();
+    const otherCount = globalFull ? 10000 : 300;
+    for (let i = 1; i <= otherCount; i++) insert.run(randomUUID(), other, String(i), older);
+    if (globalFull) {
+      const addGuild = db.prepare("INSERT INTO guilds VALUES (?)");
+      for (let g = 1; g <= 8; g++) {
+        addGuild.run(String(g));
+        for (let i = 1; i <= 10000; i++) insert.run(randomUUID(), String(g), String(i), older);
+      }
+    }
+    for (let i = 1; i <= 10000; i++) {
+      insert.run(randomUUID(), guild, String(i), new Date(i <= 300 ? cutoff : now).toISOString());
+    }
+    db.exec("COMMIT");
+    const count = db.prepare("SELECT count(*) AS n FROM member_events WHERE guild_id = ?");
+    const fresh = event({ occurred_at: new Date(now).toISOString() });
+    const guard = { proposeRaidReview() { throw new Error("GUARD_FAILURE"); } };
+    assert.throws(() => storage.recordMemberObservation(fresh, guard, now), /GUARD_FAILURE/);
+    assert.equal(count.get(guild).n, 10000);
+    assert.equal(storage.recordMemberJoined(fresh, now).status, "recorded");
+    assert.equal(count.get(guild).n, 10000 - 256 + 1);
+    assert.equal(count.get(other).n, otherCount);
+    const live = db.prepare("SELECT count(*) AS n FROM member_events WHERE guild_id = ? AND occurred_at = ?");
+    assert.equal(live.get(guild, fresh.occurred_at).n, 9701);
+  } finally { db.close(); }
+}
+
+test("guild capacity reclaims one local batch and rolls back on failure", t => checkGuildRecovery(t, false));
+test("simultaneous limits require local recovery despite older expirations elsewhere", t => checkGuildRecovery(t, true));

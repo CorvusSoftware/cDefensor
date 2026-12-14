@@ -10,7 +10,7 @@ const count = 100000;
 const now = Date.now();
 const timestamp = new Date(now - 86400000).toISOString();
 
-async function measure(batched) {
+async function measure(mode) {
   const directory = mkdtempSync(join(tmpdir(), "cdefensor-purge-"));
   const storage = openStorage(directory);
   const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
@@ -24,6 +24,20 @@ async function measure(batched) {
     }
     db.exec("COMMIT");
     assert.equal(db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get().busy, 0);
+    if (mode === "capacity") {
+      storage.registerGuild("11");
+      storage.setMemberPolicy("11", 1, "observe", 10, 60);
+      const event = { schema_version: 1, kind: "member_joined", is_bot: false,
+        event_id: "00000000-0000-4000-8000-000000100000", guild_id: "11", member_id: "1",
+        occurred_at: new Date(now).toISOString() };
+      const start = performance.now();
+      const result = storage.recordMemberJoined(event, now);
+      const elapsed = performance.now() - start;
+      assert.equal(result.status, "recorded");
+      const remaining = db.prepare("SELECT count(*) AS n FROM member_events").get().n;
+      return { insert_ms: elapsed, purged: count + 1 - remaining };
+    }
+    const batched = mode === "periodic";
     const samples = [];
     const start = performance.now();
     for (;;) {
@@ -46,4 +60,5 @@ async function measure(batched) {
 }
 
 console.log(JSON.stringify({ node: process.version, sqlite: process.versions.sqlite, platform: process.platform,
-  arch: process.arch, count, baseline: await measure(false), periodic: await measure(true) }));
+  arch: process.arch, count, baseline: await measure("full"), periodic: await measure("periodic"),
+  capacity: await measure("capacity") }));
