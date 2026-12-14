@@ -157,3 +157,40 @@ test("invalid severity or changed policy during classification rolls back the so
   storage.recordMemberObservation(crossing, guard, now);
   assert.equal(inspect(directory).incidents[0].severity, "moderate");
 });
+
+test("isolated bot arrivals are review-only, idempotent and distinct from raid crossings", t => {
+  const { directory, storage, guard } = setup(t);
+  const bot = event("41", { is_bot: true });
+  storage.recordMemberObservation(bot, guard, now);
+  const first = inspect(directory).incidents[0];
+  assert.equal(first.reason_code, "BOT_ARRIVAL_OBSERVED");
+  assert.equal(first.observed_members, 1);
+  assert.equal(first.join_threshold, 2);
+  assert.equal(first.severity, "unclassified");
+  assert.equal(first.recommendation, "review");
+  assert.equal(storage.recordMemberObservation(event("41", { is_bot: true }), guard, now).status, "duplicate");
+  storage.recordMemberObservation(event("42", { is_bot: true }), guard, now);
+  const incidents = inspect(directory).incidents;
+  assert.equal(incidents.length, 2);
+  assert.equal(incidents.find(x => x.member_id === "42").reason_code, "RAID_THRESHOLD_EXCEEDED");
+  const ack = storage.prepareIncidentReview(guild, first.incident_id, "10", now);
+  storage.resolveIncidentReview(guild, ack.action_id, "10", "succeeded", now);
+  assert.throws(() => storage.getTimeoutSource(guild, first.incident_id, now));
+  assert.equal(storage.getIncidentSource(guild, first.incident_id, now).is_bot, true);
+  storage.purgeMemberEvents(now + 86400000);
+  assert.equal(inspect(directory).incidents.length, 0);
+});
+
+test("bot observations respect mode, active time window and tenant isolation", t => {
+  const { directory, storage, guard } = setup(t);
+  storage.recordMemberObservation(event("41", { is_bot: true, occurred_at: new Date(now - 61000).toISOString() }), guard, now);
+  storage.recordMemberObservation(event("42", { is_bot: true, occurred_at: new Date(now + 1000).toISOString() }), guard, now);
+  storage.setMemberPolicy(guild, 2, "disabled", 2, 60);
+  storage.recordMemberObservation(event("43", { is_bot: true }), guard, now);
+  storage.recordMemberObservation(event("43", { is_bot: true, guild_id: other }), guard, now);
+  const incidents = inspect(directory).incidents;
+  assert.equal(incidents.length, 1);
+  assert.equal(incidents[0].guild_id, other);
+  assert.deepEqual(storage.listIncidentReviews(guild, now), []);
+  assert.equal(storage.listIncidentReviews(other, now)[0].reason_code, "BOT_ARRIVAL_OBSERVED");
+});

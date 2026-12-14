@@ -29,7 +29,7 @@ export function memberEventJournal(
     INSERT INTO member_observations
       (incident_id, decision_id, event_id, decided_at, recommendation, reason_code,
        observed_members, join_threshold, window_seconds, severity)
-    VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, 'review', ?, ?, ?, ?, ?)
   `);
   function cutoff(now: number): string {
     if (!Number.isSafeInteger(now) || now < RETENTION_MS) throw new Error("INVALID_EVENT_CLOCK");
@@ -87,9 +87,13 @@ export function memberEventJournal(
           if (current.raid_mode !== "observe" || current.policy_revision !== policy.policy_revision) {
             throw new Error("STALE_MEMBER_POLICY");
           }
-          if (review) {
+          // A bot arrival is a factual observation, not an unauthorized-bot finding.
+          // Preserve one incident per event; a crossing takes precedence.
+          if (review || event.is_bot) {
             observe.run(randomUUID(), randomUUID(), event.event_id, end,
-              counts.after_count, policy.join_threshold, policy.window_seconds, severity);
+              review ? "RAID_THRESHOLD_EXCEEDED" : "BOT_ARRIVAL_OBSERVED",
+              counts.after_count, policy.join_threshold, policy.window_seconds,
+              review ? severity : "unclassified");
           }
         }
       }
