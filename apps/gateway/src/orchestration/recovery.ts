@@ -39,12 +39,18 @@ export async function validateRoleSnapshot(executable: string, expectedGuildId: 
   });
   let result: unknown;
   try { result = JSON.parse(stdout); } catch { throw new Error("INVALID_RECOVERY_RESPONSE"); }
+  const submitted: unknown = JSON.parse(payload);
+  if (typeof submitted !== "object" || submitted === null ||
+      !("guild_id" in submitted) || submitted.guild_id !== expectedGuildId ||
+      !("roles" in submitted) || !Array.isArray(submitted.roles)) {
+    throw new Error("INVALID_RECOVERY_RESPONSE");
+  }
   if (typeof result !== "object" || result === null || Object.keys(result).length !== 4 ||
       !("schema_version" in result) || result.schema_version !== 1 ||
       !("guild_id" in result) || result.guild_id !== expectedGuildId ||
       !("sha256" in result) || result.sha256 !== digest ||
       !("role_count" in result) || typeof result.role_count !== "number" ||
-      !Number.isInteger(result.role_count) || result.role_count < 1 || result.role_count > 250) {
+      result.role_count !== submitted.roles.length || result.role_count < 1 || result.role_count > 250) {
     throw new Error("INVALID_RECOVERY_RESPONSE");
   }
   return { schema_version: 1, guild_id: expectedGuildId, sha256: digest, role_count: result.role_count };

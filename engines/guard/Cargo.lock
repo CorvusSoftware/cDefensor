@@ -84,6 +84,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "serde_core",
  "serde_json",
 ]
 

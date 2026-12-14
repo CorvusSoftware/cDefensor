@@ -74,6 +74,12 @@ test("Gateway bounds child execution and rejects forged receipts", async () => {
     assert.deepEqual(await run(), receipt);
     write(` /bin/cat >/dev/null\nprintf '%s\\n' '${JSON.stringify({ ...receipt, sha256: "0".repeat(64) })}'`);
     await assert.rejects(run(), { message: "INVALID_RECOVERY_RESPONSE" });
+    write(` /bin/cat >/dev/null\nprintf '%s\\n' '${JSON.stringify({ ...receipt, role_count: 1 })}'`);
+    await assert.rejects(run(), { message: "INVALID_RECOVERY_RESPONSE" });
+    const wrongGuild = { ...snapshot, guild_id: "42" };
+    const wrongDigest = createHash("sha256").update(JSON.stringify(wrongGuild)).digest("hex");
+    write(` /bin/cat >/dev/null\nprintf '%s\\n' '${JSON.stringify({ ...receipt, sha256: wrongDigest })}'`);
+    await assert.rejects(validateRoleSnapshot(child, snapshot.guild_id, wrongGuild), { message: "INVALID_RECOVERY_RESPONSE" });
     write("/bin/cat >/dev/null\nexec /usr/bin/head -c 8192 /dev/zero");
     await assert.rejects(run(), { message: "RECOVERY_FAILED" });
     write("/bin/cat >/dev/null\nexec /bin/sleep 20");
