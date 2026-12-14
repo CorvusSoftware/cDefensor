@@ -6,6 +6,7 @@ import { isSnowflake } from "../identifiers.js";
 import { memberEventJournal } from "./member-events.js";
 import { incidentReviews } from "./incident-reviews.js";
 import { manualTimeouts } from "./manual-timeouts.js";
+import { quarantinePlans } from "./quarantine-plans.js";
 
 const MIGRATIONS = [
   new URL("../../../../database/migrations/001_guilds.sql", import.meta.url),
@@ -15,6 +16,7 @@ const MIGRATIONS = [
   new URL("../../../../database/migrations/005_member_observations.sql", import.meta.url),
   new URL("../../../../database/migrations/006_incident_reviews.sql", import.meta.url),
   new URL("../../../../database/migrations/007_manual_timeouts.sql", import.meta.url),
+  new URL("../../../../database/migrations/008_quarantine_plans.sql", import.meta.url),
 ];
 type RaidMode = "disabled" | "observe";
 function isRaidMode(value: unknown): value is RaidMode {
@@ -79,7 +81,7 @@ function openGuildStorage(directory: string) {
         if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) {
           throw new Error("UNRECOGNIZED_DATABASE");
         }
-      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8) {
         throw new Error("UNSUPPORTED_SCHEMA_VERSION");
       }
       // Only fixed versioned files are executed, in one transaction.
@@ -88,7 +90,7 @@ function openGuildStorage(directory: string) {
         if (!migration) throw new Error("UNSUPPORTED_SCHEMA_VERSION");
         db.exec(readFileSync(migration, "utf8"));
       }
-      db.exec("PRAGMA user_version = 7");
+      db.exec("PRAGMA user_version = 8");
       if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("STORAGE_INTEGRITY_FAILED");
       if (db.prepare("SELECT 1 FROM guilds LEFT JOIN member_policies USING (guild_id) WHERE policy_revision IS NULL LIMIT 1").get()) {
         throw new Error("STORAGE_INTEGRITY_FAILED");
@@ -139,6 +141,7 @@ function openGuildStorage(directory: string) {
       ...memberEventJournal(db, getMemberPolicy),
       ...incidentReviews(db),
       ...manualTimeouts(db),
+      ...quarantinePlans(db),
       getMemberPolicy,
       setMemberPolicy(guildId: string, expectedRevision: number, mode: string, threshold: number, window: number) {
         if (!isSnowflake(guildId) || !integerIn(expectedRevision, 1, Number.MAX_SAFE_INTEGER) ||
