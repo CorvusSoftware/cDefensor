@@ -10,7 +10,7 @@ import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
 import { handleManualTimeout } from "../../apps/gateway/dist/commands/manual-timeout.js";
 
 const guild = "9007199254740993", owner = "10", target = "42", bot = "13";
-function setup(t) {
+function setup(t, reviewer = owner) {
   const directory = mkdtempSync(join(tmpdir(), "cdefensor-manual-timeout-"));
   let storage = openStorage(directory);
   t.after(() => { storage.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -26,8 +26,8 @@ function setup(t) {
       .run(incident, randomUUID(), event, new Date(now).toISOString());
   } finally { db.close(); }
   storage = openStorage(directory);
-  const review = storage.prepareIncidentReview(guild, incident, owner);
-  storage.resolveIncidentReview(guild, review.action_id, owner, "succeeded");
+  const review = storage.prepareIncidentReview(guild, incident, reviewer);
+  storage.resolveIncidentReview(guild, review.action_id, reviewer, "succeeded");
   const roles = [{ id: guild, position: 0, permissions: "0" }, { id: "100", position: 3, permissions: "1099511627776" }];
   const raw = { user: { id: target }, joined_at: joined, roles: [], communication_disabled_until: null };
   const writes = [], replies = [];
@@ -303,4 +303,53 @@ test("administrative timeout change after lost response is never overwritten by 
   assert.equal(s.action().outcome, "UNCONFIRMED");
   assert.equal(s.raw.communication_disabled_until, adminUntil);
   assert.equal(s.writes.length, 1);
+});
+
+test("a successor cannot use the former owner's acknowledgement, even for an existing intent", async t => {
+  const s = setup(t, "11");
+  await s.run("prepare", s.incident);
+  assert.equal(s.action(), undefined);
+  assert.throws(() => s.storage().prepareManualTimeout(guild, s.incident, owner, null, Date.now()));
+  // Simulate an intent saved by the old implementation before upgrade.
+  const db = new DatabaseSync(join(s.directory, "cdefensor.sqlite"));
+  const id = randomUUID();
+  try {
+    db.prepare(`INSERT INTO manual_timeouts (action_id, incident_id, guild_id, member_id, joined_at,
+      policy_revision, prepared_by, created_ms, status) VALUES (?, ?, ?, ?, ?, 2, ?, ?, 'pending')`)
+      .run(id, s.incident, guild, target, s.raw.joined_at, owner, Date.now());
+  } finally { db.close(); }
+  await s.run("confirm", id);
+  assert.equal(s.action().status, "pending");
+  assert.deepEqual(s.writes, []);
+});
+
+test("before purge an expired timeout intent is neither offered nor dispatched", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const { action_id: id, created_ms } = s.action();
+  let time = created_ms + 120000;
+  t.mock.method(Date, "now", () => time);
+  assert.match(await s.run("status", id), /Awaiting confirmation/);
+  time++;
+  for (const op of ["status", "confirm", "reconcile", "prepare"]) {
+    assert.doesNotMatch(await s.run(op, op === "prepare" ? s.incident : id), /Awaiting confirmation/);
+  }
+  assert.deepEqual(s.writes, []);
+});
+
+test("before purge timeout status respects resolution retention and preserves unknown outcomes", async t => {
+  const s = setup(t), uncertain = setup(t);
+  uncertain.lose();
+  for (const item of [s, uncertain]) {
+    await item.run("prepare", item.incident);
+    await item.run("confirm", item.action().action_id);
+  }
+  const { action_id: id, resolved_ms } = s.action();
+  let time = resolved_ms + 86400000;
+  t.mock.method(Date, "now", () => time);
+  assert.ok((await s.run("status", id)).includes(id));
+  time++;
+  assert.ok(!(await s.run("status", id)).includes(id));
+  assert.equal(s.action().status, "succeeded");
+  assert.match(await uncertain.run("status", uncertain.action().action_id), /Unknown outcome/);
 });

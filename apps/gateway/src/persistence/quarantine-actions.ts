@@ -38,7 +38,10 @@ function decode(row: Record<string, unknown> | undefined) {
 export type QuarantineAction = ReturnType<typeof decode>;
 
 export function quarantineActions(db: DatabaseSync) {
-  const get = db.prepare("SELECT * FROM quarantine_actions WHERE guild_id = ? AND action_id = ?");
+  const get = db.prepare(`
+    SELECT * FROM quarantine_actions WHERE guild_id = ? AND action_id = ?
+      AND (status IN ('apply_unknown','applied','release_unknown') OR updated_ms > ?)
+  `);
   const list = db.prepare(`
     SELECT * FROM quarantine_actions WHERE guild_id = ? AND status IN ('apply_unknown','applied','release_unknown')
     ORDER BY created_ms, action_id LIMIT 32
@@ -66,13 +69,13 @@ export function quarantineActions(db: DatabaseSync) {
     WHERE guild_id = ? AND action_id = ? AND status = ?
   `);
   const prune = db.prepare("DELETE FROM quarantine_actions WHERE status IN ('released','failed','reconciled') AND updated_ms <= ?");
-  function getQuarantineAction(guildId: string, id: string): QuarantineAction | null {
-    if (!isSnowflake(guildId) || !isUuidV4(id)) throw new Error("QUARANTINE_ACTION_UNAVAILABLE");
-    const row = get.get(guildId, id);
+  function getQuarantineAction(guildId: string, id: string, now = Date.now()): QuarantineAction | null {
+    if (!isSnowflake(guildId) || !isUuidV4(id) || !Number.isSafeInteger(now)) throw new Error("QUARANTINE_ACTION_UNAVAILABLE");
+    const row = get.get(guildId, id, now - 86400000);
     return row ? decode(row) : null;
   }
-  function requireAction(guildId: string, id: string): QuarantineAction {
-    const row = getQuarantineAction(guildId, id);
+  function requireAction(guildId: string, id: string, now: number): QuarantineAction {
+    const row = getQuarantineAction(guildId, id, now);
     if (!row) throw new Error("QUARANTINE_ACTION_UNAVAILABLE");
     return row;
   }
@@ -85,7 +88,7 @@ export function quarantineActions(db: DatabaseSync) {
       return list.all(guildId).map(decode);
     },
     claimQuarantineAction(guildId: string, id: string, actor: string, now = Date.now()) {
-      if (!isSnowflake(actor) || !Number.isSafeInteger(now) || getQuarantineAction(guildId, id)) {
+      if (!isSnowflake(actor) || !Number.isSafeInteger(now) || getQuarantineAction(guildId, id, now)) {
         throw new Error("QUARANTINE_ACTION_CONFLICT");
       }
       db.exec("BEGIN IMMEDIATE");
@@ -95,25 +98,25 @@ export function quarantineActions(db: DatabaseSync) {
           throw new Error("QUARANTINE_ACTION_CONFLICT");
         }
         removePlan.run(guildId, id);
-        const row = requireAction(guildId, id);
+        const row = requireAction(guildId, id, now);
         db.exec("COMMIT");
         return row;
       } catch (error) { db.exec("ROLLBACK"); throw error; }
     },
     claimQuarantineRelease(guildId: string, id: string, actor: string, now = Date.now()) {
-      requireAction(guildId, id);
+      requireAction(guildId, id, now);
       if (!isSnowflake(actor) || release.run(actor, now, actor, now, guildId, id).changes !== 1) {
         throw new Error("QUARANTINE_ACTION_CONFLICT");
       }
-      return requireAction(guildId, id);
+      return requireAction(guildId, id, now);
     },
     finishQuarantineAction(guildId: string, id: string, actor: string, next: State, now = Date.now()) {
-      const row = requireAction(guildId, id);
+      const row = requireAction(guildId, id, now);
       const allowed = row.status === "apply_unknown" ? ["applied", "failed", "reconciled"] :
         row.status === "applied" ? ["reconciled"] : row.status === "release_unknown" ? ["released", "reconciled"] : [];
       if (!isSnowflake(actor) || !allowed.includes(next) ||
           transition.run(next, actor, now, guildId, id, row.status).changes !== 1) throw new Error("QUARANTINE_ACTION_CONFLICT");
-      return requireAction(guildId, id);
+      return requireAction(guildId, id, now);
     },
   };
 }

@@ -46,7 +46,7 @@ export async function handleManualTimeout(interaction: ChatInputCommandInteracti
       if (!isUuidV4(id)) throw new Error("TIMEOUT_DENIED");
       let row;
       if (op === "prepare") {
-        const source = storage.getTimeoutSource(guildId, id, Date.now());
+        const source = storage.getTimeoutSource(guildId, id, actor, Date.now());
         if (source.member_id !== member) throw new Error("TIMEOUT_DENIED");
         const previous = await inspectTimeoutTarget(rest, storage, guildId, actor, bot.id, source.member_id, source.joined_at, bounded);
         bounded.throwIfAborted();

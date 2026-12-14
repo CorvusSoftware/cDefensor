@@ -175,7 +175,7 @@ test("isolated bot arrivals are review-only, idempotent and distinct from raid c
   assert.equal(incidents.find(x => x.member_id === "42").reason_code, "RAID_THRESHOLD_EXCEEDED");
   const ack = storage.prepareIncidentReview(guild, first.incident_id, "10", now);
   storage.resolveIncidentReview(guild, ack.action_id, "10", "succeeded", now);
-  assert.throws(() => storage.getTimeoutSource(guild, first.incident_id, now));
+  assert.throws(() => storage.getTimeoutSource(guild, first.incident_id, "10", now));
   assert.equal(storage.getIncidentSource(guild, first.incident_id, now).is_bot, true);
   storage.purgeMemberEvents(now + 86400000);
   assert.equal(inspect(directory).incidents.length, 0);

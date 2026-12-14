@@ -316,3 +316,30 @@ for (const operation of ["apply", "release"]) {
     });
   }
 }
+
+test("before purge restriction status hides expired releases and preserves unresolved actions", async t => {
+  const s = setup(t), active = setup(t), uncertain = setup(t);
+  uncertain.lose();
+  for (const item of [s, active, uncertain]) await item.run("apply");
+  await s.run("release");
+  const { action_id: id, updated_ms } = s.action();
+  let time = updated_ms + 86400000 - 1;
+  t.mock.method(Date, "now", () => time);
+  assert.ok((await s.run("status")).includes(id));
+  time++;
+  for (const op of ["status", "apply", "release", "reconcile"]) {
+    assert.ok(!(await s.run(op)).includes(id));
+  }
+  assert.equal(s.writes.length, 2);
+  assert.equal(active.action().status, "applied");
+  assert.equal(uncertain.action().status, "apply_unknown");
+});
+
+test("restriction transitions use a single timestamp for persistence and readback", t => {
+  const s = setup(t), now = Date.now(), id = s.plan.plan_id;
+  const storage = s.storage();
+  storage.claimQuarantineAction(guild, id, owner, now);
+  t.mock.method(Date, "now", () => now + 86400000);
+  assert.equal(storage.finishQuarantineAction(guild, id, owner, "failed", now).status, "failed");
+  assert.equal(storage.getQuarantineAction(guild, id), null);
+});
