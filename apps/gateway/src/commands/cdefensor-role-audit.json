@@ -1,9 +1,9 @@
 {
   "name": "cdefensor-role-audit",
-  "description": "Inspect observed role permission changes",
+  "description": "Inspect role permission or member role observations",
   "description_localizations": {
-    "fr": "Consulter les changements de permissions des rôles observés",
-    "de": "Beobachtete Rollenrechteänderungen prüfen"
+    "fr": "Examiner les permissions de rôles ou les rôles des membres",
+    "de": "Beobachtete Rollenrechte oder Mitgliedsrollen prüfen"
   },
   "type": 1,
   "default_member_permissions": "8",
@@ -39,16 +39,32 @@
             "fr": "Examiner",
             "de": "Prüfen"
           }
+        },
+        {
+          "name": "List member changes",
+          "value": "list-member",
+          "name_localizations": {
+            "fr": "Lister les rôles modifiés du membre",
+            "de": "Mitgliedsrollenänderungen auflisten"
+          }
+        },
+        {
+          "name": "Inspect member change",
+          "value": "inspect-member",
+          "name_localizations": {
+            "fr": "Examiner le changement du membre",
+            "de": "Mitgliedsrollenänderung prüfen"
+          }
         }
       ]
     },
     {
       "type": 3,
       "name": "id",
-      "description": "Exact role ID for list, observation UUID for inspect",
+      "description": "Role or member ID for list, observation UUID for inspect",
       "description_localizations": {
-        "fr": "ID exact du rôle pour lister, UUID d'observation pour examiner",
-        "de": "Exakte Rollen-ID für Liste, Beobachtungs-UUID zum Prüfen"
+        "fr": "ID du rôle ou membre pour lister, UUID d'observation pour examiner",
+        "de": "Rollen- oder Mitglieds-ID für Liste, Beobachtungs-UUID zum Prüfen"
       },
       "required": true,
       "min_length": 1,

@@ -67,6 +67,39 @@ export async function inspectRoleUpdate(rest: REST, guildId: string,
   });
 }
 
+export async function inspectMemberRoleUpdate(rest: REST, guildId: string,
+  source: { member_id: string; role_id: string; joined_ms: number; observed_ms: number;
+    direction: "add" | "remove"; repeated: boolean },
+  botId: string, signal: AbortSignal, now = Date.now()): Promise<Attribution> {
+  signal.throwIfAborted();
+  const observed = source.observed_ms;
+  if (![guildId, source.member_id, source.role_id, botId].every(isSnowflake) ||
+      source.role_id === guildId || (source.direction !== "add" && source.direction !== "remove") ||
+      typeof source.repeated !== "boolean" || !Number.isSafeInteger(source.joined_ms) ||
+      source.joined_ms < 0 || source.joined_ms > observed ||
+      !Number.isSafeInteger(now) || !Number.isSafeInteger(observed) ||
+      BigInt(observed) < EPOCH + BigInt(WINDOW_MS) || now - observed >= 86_400_000 || observed > now) {
+    throw new Error("INVALID_AUDIT_CONTEXT");
+  }
+  if (now < observed + 2 * WINDOW_MS) return { status: "too_early" };
+  if (source.repeated) return { status: "uncertain" };
+  return inspectAuditMatch(rest, guildId, source.member_id, observed, AuditLogEvent.MemberRoleUpdate, botId, signal, entry => {
+    if (!Array.isArray(entry.changes) || entry.changes.length !== 1) return null;
+    const change: unknown = entry.changes[0];
+    if (!record(change) || (change.key !== "$add" && change.key !== "$remove") ||
+        change.old_value !== undefined || !Array.isArray(change.new_value) || change.new_value.length !== 1) return null;
+    const role: unknown = change.new_value[0];
+    if (!record(role) || !isSnowflake(role.id) || role.id === guildId) return null;
+    if (role.id !== source.role_id || change.key !== "$" + source.direction) return false;
+    // An integration-mediated update does not establish a human actor.
+    if (entry.options !== undefined && entry.options !== null &&
+        (!record(entry.options) || entry.options.integration_type !== undefined)) return null;
+    if (!isSnowflake(entry.id)) return null;
+    const entryTime = Number((BigInt(entry.id) >> 22n) + EPOCH);
+    return entryTime >= source.joined_ms ? true : null;
+  });
+}
+
 async function inspectAuditMatch(rest: REST, guildId: string, targetId: string, observed: number,
   action: AuditLogEvent, botId: string, signal: AbortSignal,
   changes: (entry: Record<string, unknown>) => boolean | null): Promise<Attribution> {

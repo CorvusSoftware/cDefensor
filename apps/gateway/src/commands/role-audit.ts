@@ -3,12 +3,12 @@ import type { ChatInputCommandInteraction } from "discord.js";
 import type { openStorage } from "../persistence/storage.js";
 import { isSnowflake, isUuidV4 } from "../identifiers.js";
 import { isGuildOwner } from "../permissions/access.js";
-import { inspectRoleUpdate } from "../audit/attribution.js";
+import { inspectRoleUpdate, inspectMemberRoleUpdate } from "../audit/attribution.js";
 
 const messages = {
-  en: { denied: "Role audit unavailable or denied.", empty: "No retained observations.", matched: "Possible match; actor ID", self: "Own bot action; ignored.", uncertain: "Attribution uncertain.", too_early: "Audit window not closed.", not_applicable: "Not applicable.", scope: "Observed permission changes only; incomplete journal, no proof of attack or authority to sanction." },
-  fr: { denied: "Audit des rôles indisponible ou refusé.", empty: "Aucune observation conservée.", matched: "Correspondance possible ; ID acteur", self: "Action du bot lui-même ; ignorée.", uncertain: "Attribution incertaine.", too_early: "Fenêtre d’audit non clôturée.", not_applicable: "Non applicable.", scope: "Changements de permissions observés uniquement ; journal incomplet, aucune preuve d’attaque ni autorisation de sanction." },
-  de: { denied: "Rollen-Audit nicht verfügbar oder verweigert.", empty: "Keine gespeicherten Beobachtungen.", matched: "Möglicher Treffer; Akteur-ID", self: "Eigene Bot-Aktion; ignoriert.", uncertain: "Zuordnung unsicher.", too_early: "Audit-Zeitfenster noch offen.", not_applicable: "Nicht anwendbar.", scope: "Nur beobachtete Rechteänderungen; unvollständiges Protokoll, kein Angriffsnachweis oder Sanktionsrecht." },
+  en: { add: "Role added", remove: "Role removed", memberScope: "Observed single-role changes only; not a complete membership history.", denied: "Role audit unavailable or denied.", empty: "No retained observations.", matched: "Possible match; actor ID", self: "Own bot action; ignored.", uncertain: "Attribution uncertain.", too_early: "Audit window not closed.", not_applicable: "Not applicable.", scope: "Observed permission changes only; incomplete journal, no proof of attack or authority to sanction." },
+  fr: { add: "Rôle ajouté", remove: "Rôle retiré", memberScope: "Changements d’un seul rôle observés ; historique d’adhésion incomplet.", denied: "Audit des rôles indisponible ou refusé.", empty: "Aucune observation conservée.", matched: "Correspondance possible ; ID acteur", self: "Action du bot lui-même ; ignorée.", uncertain: "Attribution incertaine.", too_early: "Fenêtre d’audit non clôturée.", not_applicable: "Non applicable.", scope: "Changements de permissions observés uniquement ; journal incomplet, aucune preuve d’attaque ni autorisation de sanction." },
+  de: { add: "Rolle hinzugefügt", remove: "Rolle entfernt", memberScope: "Nur beobachtete Einzelrollenänderungen; unvollständiger Mitgliedschaftsverlauf.", denied: "Rollen-Audit nicht verfügbar oder verweigert.", empty: "Keine gespeicherten Beobachtungen.", matched: "Möglicher Treffer; Akteur-ID", self: "Eigene Bot-Aktion; ignoriert.", uncertain: "Zuordnung unsicher.", too_early: "Audit-Zeitfenster noch offen.", not_applicable: "Nicht anwendbar.", scope: "Nur beobachtete Rechteänderungen; unvollständiges Protokoll, kein Angriffsnachweis oder Sanktionsrecht." },
 };
 
 export async function handleRoleAudit(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
@@ -28,6 +28,19 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
       const rows = storage.listRoleObservations(guildId, id);
       content = rows.length ? rows.map(row => [row.observation_id, new Date(row.observed_ms).toISOString(),
         row.before_mask + " -> " + row.after_mask, "rev " + row.policy_revision].join(" | ")).join("\n") : language.empty;
+    } else if (operation === "list-member" && isSnowflake(id)) {
+      const rows = storage.listMemberRoleObservations(guildId, id);
+      content = rows.length ? rows.map(row => [row.observation_id, new Date(row.observed_ms).toISOString(),
+        language[row.direction], row.role_id, "rev " + row.policy_revision].join(" | ")).join("\n") : language.empty;
+    } else if (operation === "inspect-member" && isUuidV4(id)) {
+      const source = storage.getMemberRoleObservation(guildId, id);
+      const attribution = await inspectMemberRoleUpdate(rest, guildId, source, bot.id, bounded);
+      if (!await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
+      bounded.throwIfAborted();
+      if (!current()) return;
+      const fresh = storage.getMemberRoleObservation(guildId, id);
+      if (JSON.stringify(fresh) !== JSON.stringify(source)) throw new Error("ROLE_AUDIT_CONTEXT_CHANGED");
+      content = attribution.status === "matched" ? language.matched + ": " + attribution.actor_id : language[attribution.status];
     } else if (operation === "inspect" && isUuidV4(id)) {
       const source = storage.getRoleObservation(guildId, id);
       const attribution = await inspectRoleUpdate(rest, guildId, source, bot.id, bounded);
@@ -38,10 +51,10 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
       if (JSON.stringify(fresh) !== JSON.stringify(source)) throw new Error("ROLE_AUDIT_CONTEXT_CHANGED");
       content = attribution.status === "matched" ? language.matched + ": " + attribution.actor_id : language[attribution.status];
     } else throw new Error("ROLE_AUDIT_DENIED");
-    if (operation === "list" && !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
+    if ((operation === "list" || operation === "list-member") && !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
     bounded.throwIfAborted();
     if (!current()) return;
-    content += "\n" + language.scope;
+    content += "\n" + (operation.endsWith("-member") ? language.memberScope + " " : "") + language.scope;
   } catch { content = language.denied; }
   if (!signal.aborted && current()) await interaction.editReply({ content, allowedMentions: { parse: [] } });
 }

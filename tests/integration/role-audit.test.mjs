@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
-import { inspectRoleUpdate } from "../../apps/gateway/dist/audit/attribution.js";
+import { inspectRoleUpdate, inspectMemberRoleUpdate } from "../../apps/gateway/dist/audit/attribution.js";
 import { handleRoleAudit } from "../../apps/gateway/dist/commands/role-audit.js";
 
 const guild = "9007199254740993", other = "9007199254740994", role = "42", owner = "10", bot = "13";
@@ -107,4 +107,89 @@ test("owner role command lists and inspects privately without retaining actor", 
   assert.match((await run("inspect", id, owner, false, true)).content, /refusé/);
   assert.deepEqual(await run("inspect", id), { content: "Attribution incertaine.\nChangements de permissions observés uniquement ; journal incomplet, aucune preuve d’attaque ni autorisation de sanction.", audits: 0 });
   assert.ok(!JSON.stringify(s.storage().getRoleObservation(guild, id, now)).includes("actor_id"));
+});
+
+const memberId = "18446744073709551615", joined = observed - 1000;
+const memberSource = { member_id: memberId, role_id: role, joined_ms: joined, observed_ms: observed, direction: "add", repeated: false };
+function memberEntry(patch = {}) {
+  return entry({ action_type: 25, target_id: memberId, changes: [{ key: "$add", new_value: [{ id: role, name: "not retained" }] }], ...patch });
+}
+function memberLookup(entries, value = memberSource, time = now) {
+  return inspectMemberRoleUpdate({ async get(path, { query, signal }) {
+    signal.throwIfAborted();
+    assert.equal(path, "/guilds/" + guild + "/audit-logs");
+    assert.equal(query.get("action_type"), "25");
+    return { audit_log_entries: entries };
+  } }, guild, value, bot, new AbortController().signal, time);
+}
+
+test("member-role audit matches exact direction, member and role; ignores own actor", async () => {
+  const remove = memberEntry({ id: snowflake(observed, 1), changes: [{ key: "$remove", new_value: [{ id: role }] }] });
+  assert.deepEqual(await memberLookup([remove, memberEntry()]), { status: "matched", actor_id: "11" });
+  assert.deepEqual(await memberLookup([remove], { ...memberSource, direction: "remove" }), { status: "matched", actor_id: "11" });
+  assert.deepEqual(await memberLookup([memberEntry({ user_id: bot })]), { status: "self" });
+  assert.deepEqual(await memberLookup([memberEntry({ target_id: "45" })]), { status: "uncertain" });
+  assert.deepEqual(await memberLookup([memberEntry({ changes: [{ key: "$add", new_value: [{ id: "99" }] }] })]), { status: "uncertain" });
+});
+
+test("member-role audit rejects multiple roles, duplicate matches, integration and earlier membership", async () => {
+  for (const entries of [[memberEntry(), memberEntry({ id: snowflake(observed, 1) })],
+    [memberEntry({ changes: [{ key: "$add", new_value: [{ id: role }, { id: "99" }] }] })],
+    [memberEntry({ changes: [{ key: "$add", old_value: [], new_value: [{ id: role }] }] })],
+    [memberEntry({ options: { integration_type: "0" } })],
+    [memberEntry({ user_id: null })], [memberEntry({ id: snowflake(joined - 1) })]]) {
+    assert.deepEqual(await memberLookup(entries), { status: "uncertain" });
+  }
+  assert.deepEqual(await memberLookup([memberEntry()], { ...memberSource, repeated: true }), { status: "uncertain" });
+  assert.deepEqual(await memberLookup([memberEntry()], memberSource, observed + 59999), { status: "too_early" });
+  await assert.rejects(memberLookup([memberEntry()], { ...memberSource, joined_ms: observed + 1 }));
+});
+
+test("member-role journal preserves exact single-role observations, tenant and retention", t => {
+  const s = setup(t), storage = s.storage();
+  assert.equal(storage.recordMemberRoleChange(other, memberId, role, joined, "add", observed), false);
+  assert.equal(storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed), true);
+  assert.equal(storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed), false);
+  const first = storage.listMemberRoleObservations(guild, memberId, now)[0];
+  assert.equal(first.joined_ms, joined);
+  assert.equal(first.policy_revision, 2);
+  assert.throws(() => storage.getMemberRoleObservation(other, first.observation_id, now));
+  storage.recordMemberRoleChange(guild, memberId, role, joined, "remove", observed + 1);
+  assert.equal(storage.getMemberRoleObservation(guild, first.observation_id, now).repeated, false);
+  storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed + 2);
+  assert.equal(storage.getMemberRoleObservation(guild, first.observation_id, now).repeated, true);
+  for (let i = 0; i < 125; i++) assert.equal(storage.recordMemberRoleChange(guild, String(100 + i), role, joined, "add", observed), true);
+  assert.equal(storage.recordMemberRoleChange(guild, "999", role, joined, "add", observed), false);
+  assert.throws(() => storage.recordMemberRoleChange(guild, memberId, guild, joined, "add", observed));
+  s.restart();
+  assert.equal(s.storage().listMemberRoleObservations(guild, memberId, now).length, 3);
+  s.storage().purgeRoleObservations(now + 86400000);
+  assert.deepEqual(s.storage().listMemberRoleObservations(guild, memberId, now + 86400000), []);
+});
+
+test("owner can list and inspect member-role evidence without persisting actor or name", async t => {
+  const s = setup(t);
+  s.storage().recordMemberRoleChange(guild, memberId, role, joined, "add", observed);
+  const id = s.storage().listMemberRoleObservations(guild, memberId, now)[0].observation_id;
+  async function run(operation, value, actor = owner, transfer = false) {
+    const replies = [];
+    let reads = 0, audits = 0;
+    const interaction = { guildId: guild, inGuild: () => true, user: { id: actor }, locale: "fr",
+      client: { user: { id: bot }, rest: { async get(path, { signal }) {
+        signal.throwIfAborted();
+        if (path === "/guilds/" + guild) return { id: guild, owner_id: ++reads >= 2 && transfer ? "99" : owner };
+        assert.equal(path, "/guilds/" + guild + "/audit-logs");
+        audits++; return { audit_log_entries: [memberEntry()] };
+      } } }, options: { getString: name => ({ operation, id: value })[name] },
+      deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
+    await handleRoleAudit(interaction, s.storage(), new AbortController().signal, () => true);
+    assert.equal(replies[0].flags, 64);
+    assert.deepEqual(replies[1].allowedMentions, { parse: [] });
+    return { content: replies[1].content, audits };
+  }
+  assert.match((await run("list-member", memberId)).content, /Rôle ajouté/);
+  assert.match((await run("inspect-member", id)).content, /ID acteur: 11/);
+  assert.equal((await run("inspect-member", id, "12")).audits, 0);
+  assert.match((await run("inspect-member", id, owner, true)).content, /refusé/);
+  assert.ok(!JSON.stringify(s.storage().getMemberRoleObservation(guild, id, now)).includes("not retained"));
 });
