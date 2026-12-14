@@ -47,7 +47,9 @@ export function incidentReviews(db: DatabaseSync) {
       throw new Error("INVALID_REVIEW_CONTEXT");
     }
   }
-  function result(row: Record<string, unknown> | undefined) {
+  function result(row: Record<string, unknown> | undefined): {
+    action_id: string; status: "pending" | "succeeded" | "cancelled";
+  } {
     if (!row || !isUuidV4(row.action_id) ||
         (row.status !== "pending" && row.status !== "succeeded" && row.status !== "cancelled")) {
       throw new Error("REVIEW_UNAVAILABLE");
