@@ -22,12 +22,12 @@ function setup(t, before = null) {
     permission_overwrites: before === null ? [] : [{ id: member, type: 1, ...before }] };
   const target = { user: { id: member }, roles: [], joined_at: joined };
   const writes = [];
-  let loss = false, channelHook;
+  let loss = false, channelHook, currentOwner = owner;
   let roles = [{ id: guild, position: 0, permissions: "3072" }, { id: "100", position: 3, permissions: "268435456" }];
   const rest = {
     async get(path, { signal }) {
       signal.throwIfAborted();
-      if (path === "/guilds/" + guild) return { id: guild, owner_id: owner };
+      if (path === "/guilds/" + guild) return { id: guild, owner_id: currentOwner };
       if (path.endsWith("/roles")) return structuredClone(roles);
       if (path.endsWith("/" + owner)) return { user: { id: owner }, roles: [] };
       if (path.endsWith("/" + bot)) return { user: { id: bot }, roles: ["100"] };
@@ -60,11 +60,16 @@ function setup(t, before = null) {
       client: { user: { id: bot }, rest },
       options: { getString: name => ({ operation, id: operation === "list" ? null : plan.plan_id })[name],
         getBoolean: () => ["apply","release"].includes(operation) ? options.verified ?? true : options.verified ?? null },
-      deferReply: async () => {}, editReply: async value => replies.push(value.content) };
+      deferReply: async value => { assert.equal(value.flags, 64); },
+      editReply: async value => {
+        assert.deepEqual(value.allowedMentions, { parse: [] });
+        replies.push(value.content);
+      } };
     await handleQuarantineAction(interaction, storage, options.disabled ? undefined : guild, new AbortController().signal, () => true);
     return replies[0];
   }
   return { directory, raw, target, writes, plan, run, storage: () => storage,
+    transfer: () => { currentOwner = "11"; },
     close: () => storage.close(), onChannel: (hook) => { channelHook = hook; },
     setRoles: (value) => { roles = value; },
     action: () => storage.getQuarantineAction(guild, plan.plan_id), lose: () => { loss = true; },
@@ -342,4 +347,59 @@ test("restriction transitions use a single timestamp for persistence and readbac
   t.mock.method(Date, "now", () => now + 86400000);
   assert.equal(storage.finishQuarantineAction(guild, id, owner, "failed", now).status, "failed");
   assert.equal(storage.getQuarantineAction(guild, id), null);
+});
+
+test("compare distinguishes planned, conflicting and original rules without closing an applied action", async t => {
+  const definition = JSON.parse(readFileSync(new URL("../../apps/gateway/src/commands/cdefensor-quarantine.json", import.meta.url), "utf8"));
+  assert.ok(definition.options[0].choices.some(choice => choice.value === "compare"));
+  const s = setup(t, { allow: "0", deny: "0" });
+  await s.run("apply");
+  const saved = s.action();
+  assert.equal(saved.status, "applied");
+  const reply = await s.run("compare", { disabled: true });
+  assert.match(reply, /Proposed state observed/);
+  assert.match(reply, /Read-only/);
+  assert.ok(!reply.includes(channel));
+  assert.doesNotMatch(reply, /allow=|deny=|Apply intent/);
+  s.raw.permission_overwrites = [];
+  assert.match(await s.run("compare"), /Conflict/);
+  s.raw.permission_overwrites = [{ id: member, type: 1, allow: "0", deny: "0" }];
+  assert.match(await s.run("compare"), /Original state/);
+  assert.deepEqual(s.action(), saved);
+  assert.equal(s.writes.length, 1);
+  await s.run("reconcile");
+  assert.equal(s.action().status, "reconciled");
+  assert.match(await s.run("compare"), /denied/);
+});
+
+test("compare keeps both uncertain outcomes open across restart without replay", async t => {
+  for (const op of ["apply", "release"]) {
+    const s = setup(t);
+    if (op === "release") await s.run("apply");
+    s.lose();
+    await s.run(op);
+    s.restart();
+    const saved = s.action(), writes = s.writes.length;
+    assert.equal(saved.status, op + "_unknown");
+    assert.match(await s.run("compare"), op === "apply" ? /Proposed state/ : /Original state/);
+    assert.deepEqual(s.action(), saved);
+    assert.equal(s.writes.length, writes);
+  }
+});
+
+test("compare denies confirmation flags, changed membership and ownership transfer", async t => {
+  const s = setup(t);
+  await s.run("apply");
+  const saved = s.action();
+  for (const options of [{ verified: true }, { verified: false }, { actor: "11" }]) {
+    assert.match(await s.run("compare", options), /denied/);
+  }
+  const joined = s.target.joined_at;
+  s.target.joined_at = new Date(Date.parse(joined) + 1).toISOString();
+  assert.match(await s.run("compare"), /denied/);
+  s.target.joined_at = joined;
+  s.onChannel(s.transfer);
+  assert.equal(await s.run("compare"), "Restriction unavailable or denied.");
+  assert.deepEqual(s.action(), saved);
+  assert.equal(s.writes.length, 1);
 });

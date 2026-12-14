@@ -3,12 +3,12 @@ import type { ChatInputCommandInteraction } from "discord.js";
 import type { openStorage } from "../persistence/storage.js";
 import { isUuidV4 } from "../identifiers.js";
 import { isGuildOwner } from "../permissions/access.js";
-import { applyQuarantine, reviewQuarantine } from "../enforcement/quarantine-action.js";
+import { applyQuarantine, inspectOpenRestriction, reviewQuarantine } from "../enforcement/quarantine-action.js";
 
 const messages = {
-  en: { initiated: "Apply intent", releaseIntent: "Release intent", updated: "Last recorded transition", denied: "Restriction unavailable or denied.", empty: "No unresolved restrictions.", apply_unknown: "Apply outcome unknown", applied: "Restriction applied", release_unknown: "Release outcome unknown", released: "Released", failed: "Rejected", reconciled: "Original overwrite observed", original: "Original state", proposed: "Proposed state observed; not proof of authorship", conflict: "Conflict; no write", scope: "Single root text channel. No automatic replay. Manual release required." },
-  fr: { initiated: "Intention d’application", releaseIntent: "Intention de libération", updated: "Dernière transition enregistrée", denied: "Restriction indisponible ou refusée.", empty: "Aucune restriction non résolue.", apply_unknown: "Application incertaine", applied: "Restriction appliquée", release_unknown: "Libération incertaine", released: "Libérée", failed: "Rejetée", reconciled: "Règle initiale observée", original: "État initial", proposed: "État proposé observé ; auteur non prouvé", conflict: "Conflit ; aucune écriture", scope: "Un salon textuel sans catégorie. Aucun rejeu automatique. Libération manuelle nécessaire." },
-  de: { initiated: "Anwendungsabsicht", releaseIntent: "Aufhebungsabsicht", updated: "Letzter gespeicherter Übergang", denied: "Beschränkung nicht verfügbar oder verweigert.", empty: "Keine offenen Beschränkungen.", apply_unknown: "Anwendung ungewiss", applied: "Beschränkung angewandt", release_unknown: "Aufhebung ungewiss", released: "Aufgehoben", failed: "Abgelehnt", reconciled: "Ursprüngliche Regel beobachtet", original: "Ursprünglicher Zustand", proposed: "Vorschlag beobachtet; Urheber nicht belegt", conflict: "Konflikt; kein Schreibzugriff", scope: "Ein Textkanal ohne Kategorie. Keine automatische Wiederholung. Manuelle Aufhebung erforderlich." },
+  en: { comparison: "Read-only comparison. Status and permissions are unchanged.", initiated: "Apply intent", releaseIntent: "Release intent", updated: "Last recorded transition", denied: "Restriction unavailable or denied.", empty: "No unresolved restrictions.", apply_unknown: "Apply outcome unknown", applied: "Restriction applied", release_unknown: "Release outcome unknown", released: "Released", failed: "Rejected", reconciled: "Original overwrite observed", original: "Original state", proposed: "Proposed state observed; not proof of authorship", conflict: "Conflict; no write", scope: "Single root text channel. No automatic replay. Manual release required." },
+  fr: { comparison: "Règle observée en lecture seule. Aucun changement de statut ni de permission.", initiated: "Intention d’application", releaseIntent: "Intention de libération", updated: "Dernière transition enregistrée", denied: "Restriction indisponible ou refusée.", empty: "Aucune restriction non résolue.", apply_unknown: "Application incertaine", applied: "Restriction appliquée", release_unknown: "Libération incertaine", released: "Libérée", failed: "Rejetée", reconciled: "Règle initiale observée", original: "État initial", proposed: "État proposé observé ; auteur non prouvé", conflict: "Conflit ; aucune écriture", scope: "Un salon textuel sans catégorie. Aucun rejeu automatique. Libération manuelle nécessaire." },
+  de: { comparison: "Nur Lesezugriff. Status und Berechtigungen bleiben unverändert.", initiated: "Anwendungsabsicht", releaseIntent: "Aufhebungsabsicht", updated: "Letzter gespeicherter Übergang", denied: "Beschränkung nicht verfügbar oder verweigert.", empty: "Keine offenen Beschränkungen.", apply_unknown: "Anwendung ungewiss", applied: "Beschränkung angewandt", release_unknown: "Aufhebung ungewiss", released: "Aufgehoben", failed: "Abgelehnt", reconciled: "Ursprüngliche Regel beobachtet", original: "Ursprünglicher Zustand", proposed: "Vorschlag beobachtet; Urheber nicht belegt", conflict: "Konflikt; kein Schreibzugriff", scope: "Ein Textkanal ohne Kategorie. Keine automatische Wiederholung. Manuelle Aufhebung erforderlich." },
 };
 
 export async function handleQuarantineAction(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
@@ -22,7 +22,7 @@ export async function handleQuarantineAction(interaction: ChatInputCommandIntera
     const op = interaction.options.getString("operation", true);
     const id = interaction.options.getString("id");
     const verified = interaction.options.getBoolean("verified");
-    if (!["apply", "release", "reconcile", "status", "list"].includes(op) ||
+    if (!["apply", "release", "reconcile", "compare", "status", "list"].includes(op) ||
         (op === "list" ? id !== null : !isUuidV4(id)) ||
         (op === "apply" && enabledGuild !== guildId) ||
         (op === "apply" || op === "release" ? verified !== true : op === "reconcile" ? verified === false : verified !== null)) throw new Error("QUARANTINE_DENIED");
@@ -32,6 +32,12 @@ export async function handleQuarantineAction(interaction: ChatInputCommandIntera
     if (op === "list") {
       const rows = storage.listQuarantineActions(guildId);
       content = (rows.length ? rows.map(row => row.action_id + " | " + (row.status === "apply_unknown" ? "?" : row.status === "applied" ? "+" : "-")).join("\n") : language.empty) + "\n? = " + language.apply_unknown + " | + = " + language.applied + " | - = " + language.release_unknown + "\n" + language.scope;
+    } else if (op === "compare" && isUuidV4(id)) {
+      const row = storage.getQuarantineAction(guildId, id);
+      if (!row) throw new Error("QUARANTINE_DENIED");
+      const live = await inspectOpenRestriction(rest, row, actor, bot.id, bounded, current);
+      if (!live) throw new Error("QUARANTINE_DENIED");
+      content = [id, language[live.observation], language.comparison].join("\n");
     } else if (isUuidV4(id)) {
       let row = op === "apply" ? await applyQuarantine(rest, storage, guildId, id, actor, bot.id, bounded, current) :
         storage.getQuarantineAction(guildId, id);
