@@ -91,9 +91,10 @@ test("cancellation is terminal; expired observations and pending reviews purge t
 });
 
 function command(storage, { operation = "list", id = null, actor = owner, responseGuild = guild,
-  cancel = false, fail = false, replyFails = false } = {}) {
+  cancel = false, fail = false, replyFails = false, cursor = null, transfer = false } = {}) {
   const controller = new AbortController();
   const replies = [];
+  let reads = 0;
   const interaction = {
     inGuild: () => true, guildId: guild, user: { id: actor }, locale: "fr",
     client: { rest: { async get(path, { signal }) {
@@ -101,9 +102,9 @@ function command(storage, { operation = "list", id = null, actor = owner, respon
       signal.throwIfAborted();
       if (cancel) controller.abort();
       if (fail) throw new Error("synthetic API failure");
-      return { id: responseGuild, owner_id: owner };
+      return { id: responseGuild, owner_id: ++reads === 2 && transfer ? "99" : owner };
     } } },
-    options: { getString: (name) => ({ operation, id })[name] },
+    options: { getString: (name) => ({ operation, id, cursor })[name] },
     deferReply: async (value) => replies.push(value),
     editReply: async (value) => { if (replyFails) throw new Error("synthetic reply failure"); replies.push(value); },
   };
@@ -208,4 +209,105 @@ test("incident queue orders unresolved before terminal, then severity, then rece
   assert.deepEqual(storage.listIncidentReviews(guild, now).map(x => x.incident_id),
     [ids[0], ids[3], ids[1], incident, ids[2]]);
   assert.deepEqual(storage.listIncidentReviews(other, now).map(x => x.incident_id), [foreign]);
+});
+
+function addCorrelated(directory, g, revision, at, member, window = 60) {
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
+  const id = randomUUID(), event = randomUUID(), stamp = new Date(at).toISOString();
+  try {
+    db.prepare("INSERT INTO member_events VALUES (?, ?, ?, ?, 0, ?)").run(event, g, member, stamp, revision);
+    db.prepare(`INSERT INTO member_observations (incident_id, decision_id, event_id, decided_at,
+      recommendation, reason_code, observed_members, join_threshold, window_seconds, severity)
+      VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, ?, 'moderate')`).run(id, randomUUID(), event, stamp, window);
+    return id;
+  } finally { db.close(); }
+}
+
+function collect(storage, g = guild, at = now) {
+  const entries = [];
+  let cursor = null;
+  for (let i = 0; i < 10; i++) {
+    const page = storage.pageIncidentReviews(g, cursor, at);
+    assert.ok(page.entries.length <= 5);
+    entries.push(...page.entries);
+    cursor = page.next_cursor;
+    if (cursor === null) return entries;
+  }
+  throw Error("pagination did not terminate");
+}
+
+test("correlation uses fixed time buckets, tenant, revision and window without merging incidents", t => {
+  const { directory, storage } = setup(t);
+  const at = Math.floor(now / 300000) * 300000 - 600000;
+  const first = addCorrelated(directory, guild, 1, at, "101");
+  const second = addCorrelated(directory, guild, 1, at + 299999, "102");
+  const next = addCorrelated(directory, guild, 1, at + 300000, "103");
+  const revision = addCorrelated(directory, guild, 2, at, "104");
+  const wider = addCorrelated(directory, guild, 1, at, "105", 600);
+  const foreign = addCorrelated(directory, other, 1, at, "101");
+  const local = collect(storage);
+  const entry = id => local.find(x => x.incident_id === id);
+  assert.deepEqual(entry(first).correlation, { policy_revision: 1, window_seconds: 300,
+    start: new Date(at).toISOString(), related_count: 2 });
+  assert.deepEqual(entry(second).correlation, entry(first).correlation);
+  for (const id of [next, revision, wider]) assert.equal(entry(id).correlation.related_count, 1);
+  assert.ok(!entry(foreign));
+  assert.equal(collect(storage, other).find(x => x.incident_id === foreign).correlation.related_count, 1);
+  assert.notEqual(storage.prepareIncidentReview(guild, first, owner, now).action_id,
+    storage.prepareIncidentReview(guild, second, owner, now).action_id);
+});
+
+test("keyset pages retain the complete group count across ties and preserve individual IDs", t => {
+  const { directory, storage, incident } = setup(t);
+  const at = Math.floor(now / 300000) * 300000 - 600000;
+  const ids = Array.from({ length: 8 }, (_, i) => addCorrelated(directory, guild, 2, at, String(200 + i)));
+  const entries = collect(storage);
+  assert.deepEqual(entries.map(x => x.incident_id), [...ids].sort().reverse().concat(incident));
+  assert.equal(new Set(entries.map(x => x.incident_id)).size, 9);
+  for (const row of entries.slice(0, 8)) assert.equal(row.correlation.related_count, 8);
+  const page = storage.pageIncidentReviews(guild, null, now);
+  assert.ok(page.next_cursor);
+  const foreignPage = storage.pageIncidentReviews(other, page.next_cursor, now);
+  assert.ok(foreignPage.entries.every(x => !ids.includes(x.incident_id)));
+  for (const cursor of ["bad", "3|0|" + new Date(at).toISOString() + "|" + ids[0],
+    "0|0|2026-02-30T00:00:00.000Z|" + ids[0], "0|0|" + new Date(now + 1).toISOString() + "|" + ids[0]]) {
+    assert.throws(() => storage.pageIncidentReviews(guild, cursor, now), { message: "INVALID_REVIEW_CONTEXT" });
+  }
+});
+
+test("correlation excludes expired evidence before physical purge", t => {
+  const { directory, storage } = setup(t);
+  const at = Math.floor((now - 3600000) / 300000) * 300000;
+  const first = addCorrelated(directory, guild, 3, at, "301");
+  const second = addCorrelated(directory, guild, 3, at + 1000, "302");
+  const future = at + 86400000;
+  const entries = collect(storage, guild, future);
+  assert.ok(!entries.some(x => x.incident_id === first));
+  assert.equal(entries.find(x => x.incident_id === second).correlation.related_count, 1);
+});
+
+test("owner incident pages expose bounded correlation context and recheck ownership", async t => {
+  const { directory, storage } = setup(t);
+  const at = Math.floor(now / 300000) * 300000 - 600000;
+  const ids = Array.from({ length: 6 }, (_, i) => addCorrelated(directory, guild, 2, at, String(400 + i)));
+  const list = command(storage);
+  await list.run();
+  const content = list.replies[1].content;
+  assert.match(content, /Observations liées: 6/);
+  assert.match(content, /Regroupement temporel uniquement/);
+  assert.ok(content.length < 2000);
+  const cursor = content.match(/Curseur suivant: ([^\n]+)/)?.[1];
+  assert.ok(cursor);
+  const second = command(storage, { cursor });
+  await second.run();
+  assert.ok(second.replies[1].content.includes([...ids].sort()[0]));
+  const transferred = command(storage, { transfer: true });
+  await transferred.run();
+  assert.equal(transferred.replies[1].content, "Revue indisponible.");
+  const invalid = command(storage, { cursor: "invalid" });
+  await invalid.run();
+  assert.equal(invalid.replies[1].content, "Revue indisponible.");
+  const wrongOperation = command(storage, { operation: "prepare", id: ids[0], cursor });
+  await wrongOperation.run();
+  assert.deepEqual(rows(directory), []);
 });

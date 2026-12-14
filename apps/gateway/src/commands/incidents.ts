@@ -6,9 +6,9 @@ import { isGuildOwner } from "../permissions/access.js";
 import { inspectBotAddition } from "../audit/bot-add.js";
 
 const messages = {
-  en: { RAID_THRESHOLD_EXCEEDED: "Join threshold reached", unclassified: "Unclassified", moderate: "Moderate signal", elevated: "Elevated signal", triage: "Review priority only; no proof of attack.", denied: "Only the server owner can review incidents.", unavailable: "Incident review unavailable.", empty: "No recent incidents.", pending: "Awaiting confirmation", succeeded: "Acknowledged", cancelled: "Cancelled", unreviewed: "Not reviewed", scope: "Local acknowledgement only; no Discord sanction.", action: "Action ID", members: "Observed members", conflict: "Review already resolved differently.", matched: "Possible audit match; actor ID", uncertain: "Audit attribution uncertain.", self: "Own bot action; ignored.", not_applicable: "Source is not a bot arrival.", too_early: "Audit window not yet closed. Try later.", auditScope: "Informational only; no proof of attack or authority to sanction." },
-  fr: { RAID_THRESHOLD_EXCEEDED: "Seuil d’arrivées atteint", unclassified: "Non classé", moderate: "Signal modéré", elevated: "Signal élevé", triage: "Priorité de revue uniquement ; aucune preuve d’attaque.", denied: "Seul le propriétaire peut examiner les incidents.", unavailable: "Revue indisponible.", empty: "Aucun incident récent.", pending: "En attente de confirmation", succeeded: "Acquitté", cancelled: "Annulé", unreviewed: "Non examiné", scope: "Acquittement local uniquement ; aucune sanction Discord.", action: "ID d'action", members: "Membres observés", conflict: "La revue a déjà été résolue autrement.", matched: "Correspondance d’audit possible ; ID acteur", uncertain: "Attribution d’audit incertaine.", self: "Action du bot lui-même ; ignorée.", not_applicable: "La source n’est pas une arrivée de bot.", too_early: "Fenêtre d’audit non clôturée. Réessayez plus tard.", auditScope: "Information uniquement ; aucune preuve d’attaque ni autorisation de sanction." },
-  de: { RAID_THRESHOLD_EXCEEDED: "Beitrittsschwelle erreicht", unclassified: "Nicht klassifiziert", moderate: "Mäßiges Signal", elevated: "Erhöhtes Signal", triage: "Nur Prüfpriorität; kein Angriffsnachweis.", denied: "Nur der Servereigentümer kann Vorfälle prüfen.", unavailable: "Vorfallprüfung nicht verfügbar.", empty: "Keine aktuellen Vorfälle.", pending: "Bestätigung ausstehend", succeeded: "Bestätigt", cancelled: "Abgebrochen", unreviewed: "Nicht geprüft", scope: "Nur lokale Bestätigung; keine Discord-Sanktion.", action: "Aktions-ID", members: "Beobachtete Mitglieder", conflict: "Prüfung bereits anders abgeschlossen.", matched: "Möglicher Audit-Treffer; Akteur-ID", uncertain: "Audit-Zuordnung unsicher.", self: "Eigene Bot-Aktion; ignoriert.", not_applicable: "Quelle ist kein Bot-Beitritt.", too_early: "Audit-Zeitfenster noch offen. Später erneut versuchen.", auditScope: "Nur Information; kein Angriffsnachweis oder Sanktionsrecht." },
+  en: { next: "Next cursor", related: "Related observations", revision: "Revision", correlation: "Time-grouping only; not a shared attacker or action.", RAID_THRESHOLD_EXCEEDED: "Join threshold reached", unclassified: "Unclassified", moderate: "Moderate signal", elevated: "Elevated signal", triage: "Review priority only; no proof of attack.", denied: "Only the server owner can review incidents.", unavailable: "Incident review unavailable.", empty: "No recent incidents.", pending: "Awaiting confirmation", succeeded: "Acknowledged", cancelled: "Cancelled", unreviewed: "Not reviewed", scope: "Local acknowledgement only; no Discord sanction.", action: "Action ID", members: "Observed members", conflict: "Review already resolved differently.", matched: "Possible audit match; actor ID", uncertain: "Audit attribution uncertain.", self: "Own bot action; ignored.", not_applicable: "Source is not a bot arrival.", too_early: "Audit window not yet closed. Try later.", auditScope: "Informational only; no proof of attack or authority to sanction." },
+  fr: { next: "Curseur suivant", related: "Observations liées", revision: "Révision", correlation: "Regroupement temporel uniquement ; ni acteur ni action communs présumés.", RAID_THRESHOLD_EXCEEDED: "Seuil d’arrivées atteint", unclassified: "Non classé", moderate: "Signal modéré", elevated: "Signal élevé", triage: "Priorité de revue uniquement ; aucune preuve d’attaque.", denied: "Seul le propriétaire peut examiner les incidents.", unavailable: "Revue indisponible.", empty: "Aucun incident récent.", pending: "En attente de confirmation", succeeded: "Acquitté", cancelled: "Annulé", unreviewed: "Non examiné", scope: "Acquittement local uniquement ; aucune sanction Discord.", action: "ID d'action", members: "Membres observés", conflict: "La revue a déjà été résolue autrement.", matched: "Correspondance d’audit possible ; ID acteur", uncertain: "Attribution d’audit incertaine.", self: "Action du bot lui-même ; ignorée.", not_applicable: "La source n’est pas une arrivée de bot.", too_early: "Fenêtre d’audit non clôturée. Réessayez plus tard.", auditScope: "Information uniquement ; aucune preuve d’attaque ni autorisation de sanction." },
+  de: { next: "Nächster Cursor", related: "Verbundene Beobachtungen", revision: "Revision", correlation: "Nur zeitliche Gruppierung; kein gemeinsamer Akteur oder gemeinsame Aktion belegt.", RAID_THRESHOLD_EXCEEDED: "Beitrittsschwelle erreicht", unclassified: "Nicht klassifiziert", moderate: "Mäßiges Signal", elevated: "Erhöhtes Signal", triage: "Nur Prüfpriorität; kein Angriffsnachweis.", denied: "Nur der Servereigentümer kann Vorfälle prüfen.", unavailable: "Vorfallprüfung nicht verfügbar.", empty: "Keine aktuellen Vorfälle.", pending: "Bestätigung ausstehend", succeeded: "Bestätigt", cancelled: "Abgebrochen", unreviewed: "Nicht geprüft", scope: "Nur lokale Bestätigung; keine Discord-Sanktion.", action: "Aktions-ID", members: "Beobachtete Mitglieder", conflict: "Prüfung bereits anders abgeschlossen.", matched: "Möglicher Audit-Treffer; Akteur-ID", uncertain: "Audit-Zuordnung unsicher.", self: "Eigene Bot-Aktion; ignoriert.", not_applicable: "Quelle ist kein Bot-Beitritt.", too_early: "Audit-Zeitfenster noch offen. Später erneut versuchen.", auditScope: "Nur Information; kein Angriffsnachweis oder Sanktionsrecht." },
 };
 
 export async function handleIncidents(
@@ -24,7 +24,8 @@ export async function handleIncidents(
   try {
     const operation = interaction.options.getString("operation", true);
     const id = interaction.options.getString("id");
-    if (operation === "list" ? id !== null :
+    const cursor = interaction.options.getString("cursor") ?? null;
+    if (operation === "list" ? id !== null : cursor !== null ||
         !["prepare", "confirm", "cancel", "audit"].includes(operation) || !isUuidV4(id)) {
       throw new Error("INVALID_REVIEW_CONTEXT");
     }
@@ -36,14 +37,22 @@ export async function handleIncidents(
     if (!owner) {
       content = language.denied;
     } else if (operation === "list") {
-      const incidents = storage.listIncidentReviews(guildId);
+      const page = storage.pageIncidentReviews(guildId, cursor);
+      if (!await isGuildOwner(interaction.client.rest, guildId, actor, bounded)) throw new Error("REVIEW_UNAVAILABLE");
+      bounded.throwIfAborted();
+      if (!current()) return;
+      const incidents = page.entries;
       content = incidents.length ? incidents.map((incident) => [
         incident.incident_id, incident.decided_at,
         language[incident.reason_code] + " | " + language[incident.severity],
         language.members + ": " + incident.observed_members + "/" + incident.join_threshold + " (" + incident.window_seconds + " s)",
+        language.related + ": " + incident.correlation.related_count + " | " +
+          language.revision + " " + incident.correlation.policy_revision + " | " +
+          incident.correlation.start + " / " + incident.correlation.window_seconds + " s",
         incident.review ? language[incident.review.status] + " (" + incident.review.action_id + ")" : language.unreviewed,
       ].join(" | ")).join("\n") : language.empty;
-      content += "\n" + language.triage + " " + language.scope;
+      content += (page.next_cursor ? "\n" + language.next + ": " + page.next_cursor : "") +
+        "\n" + language.correlation + " " + language.triage + " " + language.scope;
     } else if (operation === "audit" && isUuidV4(id)) {
       const bot = interaction.client.user;
       if (!bot) throw new Error("INVALID_AUDIT_CONTEXT");
