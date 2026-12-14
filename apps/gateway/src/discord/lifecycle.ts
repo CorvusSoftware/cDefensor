@@ -2,6 +2,7 @@ import { Client, Events, GatewayIntentBits } from "discord.js";
 import type { GuildMember, Interaction } from "discord.js";
 import { handleAccess } from "../commands/access.js";
 import { handleExemptions } from "../commands/exemptions.js";
+import { handlePolicy } from "../commands/policy.js";
 import { normalizeMemberJoined } from "./member-joined.js";
 import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
@@ -131,7 +132,7 @@ export async function runGateway(
   }
   function interactionCreated(interaction: Interaction): void {
     if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
-        !["cdefensor-access", "cdefensor-exemptions"].includes(interaction.commandName) || !interaction.guildId) return;
+        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy"].includes(interaction.commandName) || !interaction.guildId) return;
     const guildId = interaction.guildId;
     const current = () => !stopping && health === "READY" && client.isReady() &&
       client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
@@ -139,7 +140,9 @@ export async function runGateway(
     accessAbort = controller;
     const task = interaction.commandName === "cdefensor-access" ?
       handleAccess(interaction, controller.signal, current) :
-      handleExemptions(interaction, storage, controller.signal, current);
+      interaction.commandName === "cdefensor-exemptions" ?
+        handleExemptions(interaction, storage, controller.signal, current) :
+        handlePolicy(interaction, storage, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })
       .finally(() => { accessTask = undefined; accessAbort = undefined; });

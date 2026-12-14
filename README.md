@@ -135,3 +135,14 @@ Les membres et rôles de confiance serviront aux exemptions de sanctions, jamais
 npm run build --prefix apps/gateway
 node --test tests/integration/storage.test.mjs tests/integration/exemptions.test.mjs
 ```
+
+## Politiques des membres (M02)
+
+La migration 003_member_policies crée une politique par serveur existant, et le trigger SQL en crée une pour chaque nouvelle inscription. Valeurs initiales : disabled, seuil 10 arrivées, fenêtre 60 secondes, révision 1. Ces valeurs sont des paramètres inactifs, pas des seuils de détection validés. La forme retournée correspond au contrat member-policy v1 ; cette version du stockage n'autorise que disabled et observe. La quarantaine nécessitera une migration ultérieure et une chaîne d'exécution vérifiée. Aucune détection de raid ni sanction n'est active ici.
+
+La définition cdefensor-policy.json propose status (sans autres options) et set (révision attendue, mode, seuil et fenêtre obligatoires). Le propriétaire actuel est vérifié via REST avant toute lecture ou écriture. Les révisions sont incrémentées par une seule instruction SQL conditionnelle : un ancien formulaire ne peut pas écraser une modification plus récente. Chaque set accepté incrémente la révision, même si les valeurs sont identiques. La limite est l'entier sûr JavaScript ; aucun retour à zéro. Les exemptions sont stockées séparément : toute future action doit relire leurs valeurs et les autres conditions d'autorisation, en plus de la révision de politique. La commande reste non enregistrée sur Discord.
+
+```sh
+npm run build --prefix apps/gateway
+node --test tests/integration/member-policy.test.mjs
+```
