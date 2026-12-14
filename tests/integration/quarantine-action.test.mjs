@@ -403,3 +403,21 @@ test("compare denies confirmation flags, changed membership and ownership transf
   assert.deepEqual(s.action(), saved);
   assert.equal(s.writes.length, 1);
 });
+
+test("calendar rollover cannot authorize restriction application, review or release", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2026-03-01T10:00:01.000Z"));
+  const s = setup(t);
+  const invalid = "2026-02-29T10:00:00.000Z";
+  s.target.joined_at = invalid;
+  assert.match(await s.run("apply"), /denied/);
+  assert.equal(s.action(), null);
+  assert.equal(s.writes.length, 0);
+  s.target.joined_at = "2026-03-01T11:00:00.000000+01:00";
+  await s.run("apply");
+  const saved = s.action();
+  assert.equal(saved.status, "applied");
+  s.target.joined_at = invalid;
+  for (const op of ["compare", "reconcile", "release"]) assert.match(await s.run(op), /denied/);
+  assert.deepEqual(s.action(), saved);
+  assert.equal(s.writes.length, 1);
+});
