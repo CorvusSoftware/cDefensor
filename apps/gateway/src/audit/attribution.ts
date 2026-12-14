@@ -5,6 +5,8 @@ import { isSnowflake } from "../identifiers.js";
 const EPOCH = 1420070400000n;
 const WINDOW_MS = 30_000;
 const PAGE_LIMIT = 100;
+// A prior repeat up to 60 seconds earlier may already have expired.
+const ROLE_ATTRIBUTION_LIMIT_MS = 86_400_000 - 2 * WINDOW_MS;
 type Attribution = { status: "matched"; actor_id: string } |
   { status: "uncertain" | "self" | "not_applicable" | "too_early" };
 
@@ -47,7 +49,7 @@ export async function inspectRoleUpdate(rest: REST, guildId: string,
     throw new Error("INVALID_AUDIT_CONTEXT");
   }
   if (now < observed + 2 * WINDOW_MS) return { status: "too_early" };
-  if (source.repeated) return { status: "uncertain" };
+  if (source.repeated || now - observed >= ROLE_ATTRIBUTION_LIMIT_MS) return { status: "uncertain" };
   return inspectAuditMatch(rest, guildId, source.role_id, observed, AuditLogEvent.RoleUpdate, botId, signal, entry => {
     if (!Array.isArray(entry.changes) || entry.changes.length < 1 || entry.changes.length > 64) return null;
     let found = false;
@@ -82,7 +84,7 @@ export async function inspectMemberRoleUpdate(rest: REST, guildId: string,
     throw new Error("INVALID_AUDIT_CONTEXT");
   }
   if (now < observed + 2 * WINDOW_MS) return { status: "too_early" };
-  if (source.repeated) return { status: "uncertain" };
+  if (source.repeated || now - observed >= ROLE_ATTRIBUTION_LIMIT_MS) return { status: "uncertain" };
   return inspectAuditMatch(rest, guildId, source.member_id, observed, AuditLogEvent.MemberRoleUpdate, botId, signal, entry => {
     if (!Array.isArray(entry.changes) || entry.changes.length !== 1) return null;
     const change: unknown = entry.changes[0];
@@ -111,16 +113,21 @@ async function inspectAuditMatch(rest: REST, guildId: string, targetId: string, 
     query: new URLSearchParams({ action_type: String(action), before, limit: String(PAGE_LIMIT) }),
   });
   signal.throwIfAborted();
-  if (!record(raw) || !Array.isArray(raw.audit_log_entries) || raw.audit_log_entries.length >= PAGE_LIMIT) {
+  if (!record(raw) || !Array.isArray(raw.audit_log_entries) || raw.audit_log_entries.length > PAGE_LIMIT) {
     return { status: "uncertain" };
   }
+  const full = raw.audit_log_entries.length === PAGE_LIMIT;
+  let previous = BigInt(before);
   const seen = new Set<string>();
   let actor: string | undefined;
   for (const entry of raw.audit_log_entries as unknown[]) {
     if (!record(entry) || !isSnowflake(entry.id) || entry.action_type !== action ||
         seen.has(entry.id)) return { status: "uncertain" };
     seen.add(entry.id);
-    const time = Number((BigInt(entry.id) >> 22n) + EPOCH);
+    const id = BigInt(entry.id);
+    if (full && id >= previous) return { status: "uncertain" };
+    previous = id;
+    const time = Number((id >> 22n) + EPOCH);
     if (time > upper) return { status: "uncertain" };
     if (time < observed - WINDOW_MS) continue;
     if (!isSnowflake(entry.target_id)) return { status: "uncertain" };
@@ -131,6 +138,9 @@ async function inspectAuditMatch(rest: REST, guildId: string, targetId: string, 
     if (actor !== undefined || !isSnowflake(entry.user_id)) return { status: "uncertain" };
     actor = entry.user_id;
   }
-  if (!actor) return { status: "uncertain" };
+  // A full page may omit more entries at the same millisecond as its last ID.
+  if (!actor || (full && (previous >> 22n) + EPOCH >= BigInt(observed - WINDOW_MS))) {
+    return { status: "uncertain" };
+  }
   return actor === botId ? { status: "self" } : { status: "matched", actor_id: actor };
 }

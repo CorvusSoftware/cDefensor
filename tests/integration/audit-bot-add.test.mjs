@@ -58,3 +58,13 @@ test("expired, invalid and cancelled context cannot trigger audit lookup", async
   await assert.rejects(inspectBotAddition({ get: async () => { throw new Error("synthetic API error"); } },
     guild, source, bot, new AbortController().signal, now));
 });
+
+test("a full bot audit page must cover the entire window in one request", async () => {
+  const page = [entry(), ...Array.from({ length: 98 }, (_, i) =>
+    entry({ id: snowflake(joined - i - 1), target_id: "42" }))];
+  for (const [age, status] of [[30000, "uncertain"], [30001, "matched"]]) {
+    const f = fixture([...page, entry({ id: snowflake(joined - age), target_id: "42" })]);
+    assert.equal((await f.run()).status, status);
+    assert.equal(f.calls.length, 1);
+  }
+});

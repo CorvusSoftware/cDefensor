@@ -293,3 +293,38 @@ test("member role grant triage retains cached evidence, rejects invalid classifi
   assert.deepEqual(s.storage().listMemberRoleObservations(other, memberId, now), []);
   assert.deepEqual(s.storage().listMemberRoleObservations(guild, memberId, now + 86400000), []);
 });
+
+test("purging a nearby repeat cannot restore attribution for either role journal", async t => {
+  const storage = setup(t).storage();
+  const earlier = observed - 20000;
+  for (const time of [earlier, observed]) {
+    storage.recordRolePermissionChange(guild, role, "0", high, () => "other", time);
+    storage.recordMemberRoleChange(guild, memberId, role, earlier - 1000, "add", time);
+  }
+  const id = storage.listRoleObservations(guild, role, now)[0].observation_id;
+  const mid = storage.listMemberRoleObservations(guild, memberId, now)[0].observation_id;
+  assert.equal(storage.getRoleObservation(guild, id, now).repeated, true);
+  assert.equal(storage.getMemberRoleObservation(guild, mid, now).repeated, true);
+  const later = earlier + 86400000;
+  storage.purgeRoleObservations(later);
+  const f = fixture([entry()]);
+  assert.deepEqual(await f.run(storage.getRoleObservation(guild, id, later), later), { status: "uncertain" });
+  assert.deepEqual(await memberLookup([memberEntry()], storage.getMemberRoleObservation(guild, mid, later), later),
+    { status: "uncertain" });
+  assert.equal(f.calls.length, 0);
+  const boundary = observed + 86400000 - 60000;
+  assert.equal((await f.run(source, boundary - 1)).status, "matched");
+  assert.equal((await f.run(source, boundary)).status, "uncertain");
+});
+
+test("full audit pages must descend past the inclusive lower bound", async () => {
+  const page = [entry(), ...Array.from({ length: 98 }, (_, i) =>
+    entry({ id: snowflake(observed - i - 1), target_id: "99" }))];
+  const older = entry({ id: snowflake(observed - 30001) });
+  const edge = entry({ id: snowflake(observed - 30000), target_id: "99" });
+  assert.deepEqual(await fixture([...page, older]).run(), { status: "matched", actor_id: "11" });
+  for (const rows of [[...page, edge], [...page, edge, older], [older, ...page],
+    [...page.slice(0, 98), entry({ id: snowflake(observed - 30000) }), older]]) {
+    assert.deepEqual(await fixture(rows).run(), { status: "uncertain" });
+  }
+});
