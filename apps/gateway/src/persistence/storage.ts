@@ -8,6 +8,7 @@ import { incidentReviews } from "./incident-reviews.js";
 import { manualTimeouts } from "./manual-timeouts.js";
 import { quarantinePlans } from "./quarantine-plans.js";
 import { quarantineActions } from "./quarantine-actions.js";
+import { actionAudit } from "./action-audit.js";
 
 const MIGRATIONS = [
   new URL("../../../../database/migrations/001_guilds.sql", import.meta.url),
@@ -145,6 +146,7 @@ function openGuildStorage(directory: string) {
       ...manualTimeouts(db),
       ...quarantinePlans(db),
       ...quarantineActions(db),
+      ...actionAudit(db),
       getMemberPolicy,
       setMemberPolicy(guildId: string, expectedRevision: number, mode: string, threshold: number, window: number) {
         if (!isSnowflake(guildId) || !integerIn(expectedRevision, 1, Number.MAX_SAFE_INTEGER) ||

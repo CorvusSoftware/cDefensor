@@ -328,3 +328,38 @@ test("threshold crossing persists a review and incident once through the real na
     assert.notEqual(rows[0].incident_id, rows[0].decision_id);
   } finally { db.close(); }
 });
+
+test("audit command respects guild scope and a bounded global read cadence", async t => {
+  const s = setup(t);
+  const done = s.run();
+  readyGuild(s);
+  let calls = 0;
+  const replies = [];
+  s.client.rest.get = async (path, { signal }) => {
+    signal.throwIfAborted();
+    assert.equal(path, "/guilds/" + guildId);
+    calls++;
+    return { id: guildId, owner_id: "11" };
+  };
+  function interaction(id = guildId) {
+    return { isChatInputCommand: () => true, commandName: "cdefensor-audit",
+      inGuild: () => true, guildId: id, client: s.client, user: { id: "11" }, locale: "en-US",
+      options: { getString: () => null },
+      deferReply: async () => replies.push("deferred"),
+      editReply: async value => replies.push(value.content) };
+  }
+  try {
+    s.client.emit(Events.InteractionCreate, interaction("42"));
+    s.client.emit(Events.InteractionCreate, interaction());
+    await turn();
+    assert.equal(calls, 2);
+    assert.match(replies.at(-1), /No retained actions/);
+    s.client.emit(Events.InteractionCreate, interaction());
+    await turn();
+    assert.equal(calls, 2);
+    await new Promise(resolve => setTimeout(resolve, 1050));
+    s.client.emit(Events.InteractionCreate, interaction());
+    await turn();
+    assert.equal(calls, 4);
+  } finally { s.controller.abort(); await done; }
+});
