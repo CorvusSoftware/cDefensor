@@ -41,6 +41,13 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - name: Resolve initial Node type lockfile
+        working-directory: apps/gateway
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          echo "NODE_LOCK_BEGIN"
+          cat package-lock.json
+          echo "NODE_LOCK_END"
       - name: Install TypeScript compiler
         run: npm ci --prefix apps/gateway --ignore-scripts
       - name: Compile TypeScript
@@ -60,3 +67,16 @@ jobs:
           cp target/release/libcdefensor_guard.so target/release/cdefensor_guard.node
       - name: Exercise TypeScript and Rust boundary
         run: node --test tests/integration/guard.test.mjs
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
+        with:
+          go-version-file: tools/recovery/go.mod
+          cache: false
+      - name: Check and build Go Recovery
+        working-directory: tools/recovery
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+          mkdir -p dist
+          go build -mod=readonly -trimpath -o dist/recovery ./cmd/recovery
+      - name: Exercise TypeScript and Go boundary
+        run: node --test tests/integration/recovery.test.mjs

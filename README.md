@@ -30,3 +30,18 @@ cp target/release/libcdefensor_guard.so target/release/cdefensor_guard.node
 cd ../..
 node --test tests/integration/guard.test.mjs
 ```
+
+## Prototype Recovery Go (M01)
+
+Le module Go valide un snapshot de rôles sur stdin et retourne un reçu JSON (version, serveur, nombre de rôles, SHA-256 des octets transmis). Le Gateway vérifie ce reçu et lance uniquement un exécutable local de confiance, sans shell ni environnement hérité. Limites : 512 Kio en entrée, 4 Kio par flux de sortie et 5 secondes par processus. Aucun archivage ni restauration Discord à ce stade.
+
+Sous Linux avec Go selon tools/recovery/go.mod et le Gateway compilé :
+
+```sh
+cd tools/recovery
+go vet ./...
+mkdir -p dist
+go build -mod=readonly -trimpath -o dist/recovery ./cmd/recovery
+cd ../..
+node --test tests/integration/recovery.test.mjs
+```
