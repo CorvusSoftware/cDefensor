@@ -90,4 +90,12 @@ Code, identifiants, contrats et commits en anglais ; documentation de pilotage e
 - Avant chaque commit, rechercher ce caractère dans les fichiers texte versionnés, ainsi que dans les nouveaux fichiers à ajouter, et corriger toute occurrence. Ne pas inscrire le caractère interdit littéralement dans les règles, les tests ou les scripts de contrôle ; utiliser son point de code ou un échappement Unicode.
 - Dès le jalon M01, intégrer ce contrôle au Quality Gate CI sans ajouter de dépendance inutile.
 
+## 10. README gelé
+
+- Le fichier README.md à la racine est gelé. Ne jamais le modifier, le régénérer, le reformater ni le supprimer dans le cadre d'une tâche de développement, de maintenance, de documentation ou de mise à jour des dépendances.
+- Préserver intégralement sa présentation, son logo, ses badges, leurs versions, couleurs, liens et leur ordre. Aucune synchronisation automatique des badges ou du README.
+- Les évolutions techniques, procédures, commandes, versions et états d'avancement doivent être documentés dans les sources versionnées appropriées (docs/, ROADMAP.md, manifests), puis propagés au wiki par sa CI existante.
+- Seule une demande explicite du propriétaire du dépôt visant précisément README.md autorise une modification, limitée au périmètre demandé. Une demande générale de documentation ou de développement ne constitue pas cette autorisation.
+- Avant chaque commit, vérifier que le diff ne contient aucune modification de README.md non explicitement autorisée. Préserver toute modification déjà effectuée par l'utilisateur.
+
 <!-- CorvusSoftware:END -->
