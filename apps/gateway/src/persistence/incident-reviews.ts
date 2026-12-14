@@ -7,11 +7,14 @@ const RETENTION_MS = 86400000;
 // A review is a local acknowledgement, not a Discord moderation action.
 export function incidentReviews(db: DatabaseSync) {
   const list = db.prepare(`
-    SELECT o.incident_id, o.decided_at, o.observed_members, r.action_id, r.status
+    SELECT o.incident_id, o.decided_at, o.observed_members, o.join_threshold, o.window_seconds,
+      o.reason_code, o.severity, r.action_id, r.status
     FROM member_observations o JOIN member_events e USING (event_id)
     LEFT JOIN incident_reviews r USING (incident_id)
     WHERE e.guild_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
-    ORDER BY o.decided_at DESC, o.incident_id DESC LIMIT 5
+    ORDER BY CASE WHEN r.status IS NULL OR r.status = 'pending' THEN 0 ELSE 1 END,
+      CASE o.severity WHEN 'elevated' THEN 0 WHEN 'moderate' THEN 1 ELSE 2 END,
+      o.decided_at DESC, o.incident_id DESC LIMIT 5
   `);
   const source = db.prepare(`
     SELECT e.member_id, e.occurred_at, e.is_bot FROM member_observations o JOIN member_events e USING (event_id)
@@ -74,9 +77,17 @@ export function incidentReviews(db: DatabaseSync) {
       const { start, end } = clock(now);
       return list.all(guildId, start, end).map((row) => {
         if (!isUuidV4(row.incident_id) || typeof row.decided_at !== "string" ||
-            typeof row.observed_members !== "number") throw new Error("REVIEW_UNAVAILABLE");
+            typeof row.observed_members !== "number" || !Number.isSafeInteger(row.observed_members) ||
+            row.observed_members < 2 || row.observed_members > 10000 || row.join_threshold !== row.observed_members ||
+            typeof row.window_seconds !== "number" || !Number.isSafeInteger(row.window_seconds) ||
+            row.window_seconds < 1 || row.window_seconds > 3600 || row.reason_code !== "RAID_THRESHOLD_EXCEEDED" ||
+            (row.severity !== "unclassified" && row.severity !== "moderate" && row.severity !== "elevated")) {
+          throw new Error("REVIEW_UNAVAILABLE");
+        }
         return { incident_id: row.incident_id, decided_at: row.decided_at,
-          observed_members: row.observed_members,
+          observed_members: row.observed_members, join_threshold: row.join_threshold, window_seconds: row.window_seconds,
+          reason_code: row.reason_code as "RAID_THRESHOLD_EXCEEDED",
+          severity: row.severity as "unclassified" | "moderate" | "elevated",
           review: row.action_id === null ? null : result(row) };
       });
     },

@@ -21,7 +21,8 @@ function setup(t) {
   let destroyCount = 0;
   const native = loadGuard();
   const events = [];
-  const guard = { proposeRaidReview: (...args) => native.proposeRaidReview(...args), validateMemberJoined(payload) {
+  const guard = { classifyRaidReview: (...args) => native.classifyRaidReview(...args),
+    proposeRaidReview: (...args) => native.proposeRaidReview(...args), validateMemberJoined(payload) {
     const result = native.validateMemberJoined(payload);
     events.push(JSON.parse(result));
     return result;
@@ -325,6 +326,7 @@ test("threshold crossing persists a review and incident once through the real na
     assert.equal(rows[0].recommendation, "review");
     assert.equal(rows[0].reason_code, "RAID_THRESHOLD_EXCEEDED");
     assert.equal(rows[0].observed_members, 2);
+    assert.equal(rows[0].severity, "moderate");
     assert.notEqual(rows[0].incident_id, rows[0].decision_id);
   } finally { db.close(); }
 });

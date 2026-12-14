@@ -46,6 +46,7 @@ test("v5 migration preserves incidents and scopes discovery without creating act
   assert.deepEqual(rows(directory), []);
   assert.equal(storage.listIncidentReviews(guild, now)[0].incident_id, incident);
   assert.equal(storage.listIncidentReviews(guild, now)[0].review, null);
+  assert.equal(storage.listIncidentReviews(guild, now)[0].severity, "unclassified");
   assert.equal(storage.listIncidentReviews(other, now)[0].incident_id, foreign);
   assert.deepEqual(storage.listIncidentReviews("42", now), []);
   assert.throws(() => storage.prepareIncidentReview(guild, foreign, owner, now), { message: "REVIEW_UNAVAILABLE" });
@@ -185,4 +186,26 @@ test("incident audit reads only the source guild, rechecks owner and persists no
   await run(incident, [owner, owner], true);
   assert.equal(replies.length, 1);
   assert.deepEqual(rows(directory), []);
+});
+
+test("incident queue orders unresolved before terminal, then severity, then recency", t => {
+  const { directory, storage, incident, foreign } = setup(t);
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
+  const ids = [];
+  try {
+    for (const [severity, offset, status] of [["elevated", 3000, null], ["moderate", 2000, "pending"],
+      ["elevated", 1000, "succeeded"], ["moderate", 500, null]]) {
+      const e = randomUUID(), id = randomUUID(), at = new Date(now - offset).toISOString();
+      ids.push(id);
+      db.prepare("INSERT INTO member_events VALUES (?, ?, ?, ?, 0, 1)").run(e, guild, String(100 + ids.length), at);
+      db.prepare(`INSERT INTO member_observations (incident_id, decision_id, event_id, decided_at,
+        recommendation, reason_code, observed_members, join_threshold, window_seconds, severity)
+        VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 10, 10, 10, ?)`).run(id, randomUUID(), e, at, severity);
+      if (status) db.prepare("INSERT INTO incident_reviews VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(randomUUID(), id, owner, at, status, status === "pending" ? null : owner, status === "pending" ? null : at);
+    }
+  } finally { db.close(); }
+  assert.deepEqual(storage.listIncidentReviews(guild, now).map(x => x.incident_id),
+    [ids[0], ids[3], ids[1], incident, ids[2]]);
+  assert.deepEqual(storage.listIncidentReviews(other, now).map(x => x.incident_id), [foreign]);
 });

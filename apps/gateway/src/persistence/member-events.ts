@@ -28,8 +28,8 @@ export function memberEventJournal(
   const observe = db.prepare(`
     INSERT INTO member_observations
       (incident_id, decision_id, event_id, decided_at, recommendation, reason_code,
-       observed_members, join_threshold, window_seconds)
-    VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', ?, ?, ?)
+       observed_members, join_threshold, window_seconds, severity)
+    VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', ?, ?, ?, ?)
   `);
   function cutoff(now: number): string {
     if (!Number.isSafeInteger(now) || now < RETENTION_MS) throw new Error("INVALID_EVENT_CLOCK");
@@ -64,7 +64,7 @@ export function memberEventJournal(
     return { status: "recorded" as const, event_id: event.event_id };
   }
   function recordMemberObservation(
-    event: ReturnType<typeof normalizeMemberJoined>, guard: Pick<Guard, "proposeRaidReview">,
+    event: ReturnType<typeof normalizeMemberJoined>, guard: Pick<Guard, "proposeRaidReview" | "classifyRaidReview">,
     now = Date.now(),
   ) {
     db.exec("BEGIN IMMEDIATE");
@@ -80,14 +80,16 @@ export function memberEventJournal(
             throw new Error("INVALID_RAID_EVIDENCE");
           }
           const review = guard.proposeRaidReview(counts.before_count, counts.after_count, policy.join_threshold);
+          if (typeof review !== "boolean") throw new Error("INVALID_GUARD_RESPONSE");
+          const severity = review ? guard.classifyRaidReview(counts.after_count, policy.join_threshold, policy.window_seconds) : null;
+          if (review && severity !== "moderate" && severity !== "elevated") throw new Error("INVALID_GUARD_RESPONSE");
           const current = getPolicy(event.guild_id);
           if (current.raid_mode !== "observe" || current.policy_revision !== policy.policy_revision) {
             throw new Error("STALE_MEMBER_POLICY");
           }
-          if (typeof review !== "boolean") throw new Error("INVALID_GUARD_RESPONSE");
           if (review) {
             observe.run(randomUUID(), randomUUID(), event.event_id, end,
-              counts.after_count, policy.join_threshold, policy.window_seconds);
+              counts.after_count, policy.join_threshold, policy.window_seconds, severity);
           }
         }
       }
