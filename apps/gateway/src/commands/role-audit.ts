@@ -13,9 +13,9 @@ const messages = {
 };
 
 const contextMessages = {
-  en: { scope: "Sensitive changes within 60 s of the grant. Signed offsets use receipt times. Matching masks do not establish cause, actor or effective access.", empty: "No matching change retained.", more: "Showing the five closest matches." },
-  fr: { scope: "Changements sensibles dans les 60 s avant ou après l’ajout. Écart signé entre les réceptions. La concordance des masques ne prouve ni cause, ni auteur, ni droits effectifs.", empty: "Aucun changement concordant conservé.", more: "Seules les cinq correspondances les plus proches sont affichées." },
-  de: { scope: "Sensible Änderungen innerhalb von 60 s vor oder nach der Zuweisung. Zeitabstand nach Empfang. Gleiche Masken belegen weder Ursache noch Akteur oder tatsächliche Rechte.", empty: "Keine passende Änderung gespeichert.", more: "Die fünf zeitlich nächsten Treffer werden angezeigt." },
+  en: { arrival: "Bot arrival incident", scope: "Sensitive changes within 60 s of the grant. Signed offsets use receipt times. Matching masks do not establish cause, actor or effective access.", empty: "No matching change retained.", more: "Showing the five closest matches." },
+  fr: { arrival: "Incident lié à l’arrivée du bot", scope: "Changements sensibles dans les 60 s avant ou après l’ajout. Écart signé entre les réceptions. La concordance des masques ne prouve ni cause, ni auteur, ni droits effectifs.", empty: "Aucun changement concordant conservé.", more: "Seules les cinq correspondances les plus proches sont affichées." },
+  de: { arrival: "Vorfall zum Bot-Beitritt", scope: "Sensible Änderungen innerhalb von 60 s vor oder nach der Zuweisung. Zeitabstand nach Empfang. Gleiche Masken belegen weder Ursache noch Akteur oder tatsächliche Rechte.", empty: "Keine passende Änderung gespeichert.", more: "Die fünf zeitlich nächsten Treffer werden angezeigt." },
 };
 
 export async function handleRoleAudit(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
@@ -69,6 +69,7 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
         }
       }
       content = context ? (lines.length ? lines.join("\n") : labels.empty) + "\n" + labels.scope : language.not_applicable;
+      if (context?.bot_incident_id) content += "\n" + labels.arrival + " | " + context.bot_incident_id;
     } else if (operation === "inspect-member" && isUuidV4(id)) {
       const source = storage.getMemberRoleObservation(guildId, id);
       const attribution = await inspectMemberRoleUpdate(rest, guildId, source, bot.id, bounded);

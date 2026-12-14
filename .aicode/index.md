@@ -19,3 +19,5 @@ M03 après PR #40 : reprise unique après purge sur saturation des journaux de m
 PR #41 fusionnée, CI push et PR réussies. M03 : priority-member dans cdefensor-role-audit, lecture privée propriétaire des ajouts de rôles critical/elevated par pages de cinq. Curseur distinct de priority, rétention inchangée et aucune sanction. 187 tests locaux réussis. M03 reste ouvert.
 
 PR #42 fusionnée, CI push et PR réussies. M03 reste ouvert. Dans cdefensor-role-audit, context-member rapproche une attribution des changements sensibles du même rôle et de la même révision à 60 s près, selon le masque en cache. Cinq résultats privés au maximum, aucune sanction. Recompiler Guard avec le Gateway et enregistrer la commande avant usage réel. 191 tests locaux réussis avec Discord simulé.
+
+PR #43 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Pour les ajouts sensibles, context-member affiche l’UUID de l’incident d’arrivée du bot à serveur, membre, date d’arrivée et révision identiques. Lecture privée sans stockage supplémentaire. 192 tests locaux réussis avec Discord simulé.
