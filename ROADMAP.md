@@ -1,0 +1,184 @@
+# cDefensor — Feuille de route de référence
+
+Statut : initialisation. Tous les jalons ci-dessous sont à réaliser sauf le cadrage documentaire et le squelette lorsqu'ils sont vérifiés dans Git. Aucun code applicatif n'est livré à l'initialisation. Les IDs sont stables ; une tâche ne doit traiter qu'une tranche du jalon autorisé. Les dépendances sont obligatoires. P0 = nécessaire à la première version exploitable ; P1 = important après le socle ; P2 = optionnel, sous réserve d'un usage démontré. Une option exclue n'est pas un oubli.
+
+## 0. Périmètre fonctionnel (registre de référence)
+
+Les règles locales sont déterministes ; la sanction est séparée de la détection. La colonne décision ne constitue pas un état d'implémentation.
+
+| Domaine | Fonctionnalités | Décision |
+|---|---|---|
+| Raid | rafales d'arrivées, bots non autorisés, âge du compte, lockdown temporaire | P0 M05 |
+| Nuke | suppression/création massive de salons/rôles, bannissements, expulsions, timeouts, débannissements massifs, octrois massifs de rôles | P0 M06 |
+| Intégrité | permissions dangereuses, modifications serveur/vanité, webhooks, applications externes, emojis/stickers, règles AutoMod natives | P0 M06 ; uniquement événements et permissions effectivement accessibles |
+| Contenu | flood, spam répété, mentions massives/everyone, spam de ping, invitations, phishing/scam, liens malveillants, pièces jointes selon métadonnées, caractères invisibles | P0 M04 |
+| AutoMod | règles Discord natives, mots interdits configurables, exclusions, slowmode automatique | P0 M04/M06 |
+| Réponse | incidents, suppressions ciblées, timeout, quarantaine, libération, lockdown, panic mode, sanctions proportionnées, appel/revue humaine | P0 M03/M05/M06 |
+| Accès | permissions/hierarchie, membres/rôles de confiance, salons ignorés, liste de blocage locale si besoin, restriction du dashboard | P0 M02/M03 |
+| Identité | vérification Discord à code unique, rôle d'accès, ancienneté configurable, revue staff, maintenance | P1 M08 |
+| Récupération | snapshots de rôles/salons/overwrites, historique, validation, restauration additive, sauvegarde DB, copie externe S3 facultative | P0 M07 ; S3 P1 |
+| Pilotage | configuration Discord, état, incidents, logs, setup guidé minimal, catalogue fr/en/de | P0 M09 |
+| Audit | événements et résultats de sécurité, redaction et rétention ; pas d'archivage généralisé des messages | P0 M03/M09 |
+| Signaux secondaires | ghost-ping, honeypot, usurpation, filtrage profils/liens adultes, limite de membres par rôle | P2 M12, étude individuelle ; pas de sanction sur signal faible |
+| IA | classification sémantique facultative, décision humaine ou politique locale sûre | P2 M13 |
+| Web | dashboard/API externe et vérification web | P2 M14 uniquement si besoin confirmé ; aucun pistage IP pour doubles comptes |
+| Communauté | tickets, bienvenue/départ/boost, nettoyage hoisting, rotation présence, commandes owner par mention/à distance | Exclu |
+| Marketing | Top.gg, statistiques publiques marketing | Exclu du produit de sécurité ; décision ultérieure indépendante |
+| Double compte | rapprochement par IP, fingerprint ou surveillance intrusive | Exclu ; revue manuelle de signaux non intrusifs seulement |
+| Autres | fonctionnalités non listées, microservices distribués, multi-instance, framework de plugins | Hors périmètre initial ; décision explicite nécessaire |
+
+Ne pas faire croire qu'un bot peut prévenir une opération Discord avant qu'elle arrive : protections post-événement best-effort, limitations et permissions documentées. Pas de promesse de restauration exacte de ressources non accessibles ou de messages supprimés.
+
+## M00 — Gouvernance et cadrage (P0)
+
+Dépendances : aucune. Livrables : AGENTS.md, ROADMAP.md, docs/ARCHITECTURE.md, README, arborescence et mémoire minimale.
+- [ ] Règles d'ingénierie, périmètre, frontières, exclusions et critères écrits.
+- [ ] Vérifier arborescence Git et absence de code métier prématuré, secrets et contenu privé.
+- [ ] Valider les choix de cible auprès du mainteneur avant de modifier la stack.
+Sortie : documents cohérents et commit vérifié ; aucune fonctionnalité prétendue active.
+
+## M01 — Fondations, contrats et outils (P0)
+
+Dépendances : M00. Propriétaires : Gateway/Guard/Recovery/Storage, Python uniquement quand M13 est autorisé.
+- [ ] Choisir versions supportées, toolchains épinglées, manifests/lockfiles pour les composants utilisés ; scripts racine minimaux et reproductibles, pas de dépendance sans usage.
+- [ ] Définir schémas versionnés des événements, politiques, décisions, incidents, résultats, snapshots ; IDs décimaux textuels, timestamps UTC, limites de payload, codes d'erreur, versions et compatibilité.
+- [ ] Définir ordre par serveur, identifiants de corrélation/idempotence, révision de message/politique, annulation et règles de replay.
+- [ ] Tester sur une tranche réelle le binding Rust (N-API envisagé), son cycle de vie, erreurs et coût ; choisir interface locale Go (JSON stdin/stdout ou alternative justifiée). Ne créer Python qu'à M13.
+- [ ] Définir tests communs, fixtures synthétiques, lint/format/typecheck/build, pipeline CI en lecture seule et contrôles secrets/dépendances ; échecs bloquants, actions épinglées, aucune CI verte artificielle.
+- [ ] Documenter modèle de menace (acteur malveillant, compte compromis, bot compromis, panne, permissions, entrée non fiable, isolation, fournisseur externe), décisions et limites ; baseline de performance et critères chiffrés reproductibles avant optimisation.
+Sortie : un seul flux synthétique traverse un vrai contrat TypeScript/Rust ; tests valides/invalides, Unicode, identifiants >2^53, compatibilité, erreurs et limites ; CI réelle verte. Aucun module métier anticipé.
+
+## M02 — Gateway Discord et stockage (P0)
+
+Dépendances : M01. Propriétaires : TypeScript/SQL.
+- [ ] Connexion, intents strictement nécessaires, lifecycle, gestion des événements/partials, reconnexion, backpressure, shutdown propre ; aucun token dans les workers.
+- [ ] Configuration validée au démarrage, secrets par environnement, mode test isolé, statut santé/dégradation, prévention du lancement concurrent.
+- [ ] SQLite WAL selon besoin, FK, migrations versionnées transactionnelles, contrôle d'intégrité, accès paramétré ; persistance sur /data ou chemin configuré.
+- [ ] Schéma minimal extensible par migrations réelles : serveurs, paramètres/politiques, accès, incidents/actions, quarantaines, lockdowns, vérification, snapshots, audit introduits uniquement avec leur usage.
+- [ ] Autorisation serveur pour commandes/composants/API futures, séparation owner/administrateur/gestionnaire, hiérarchie, refus inter-serveur, membres/rôles de confiance et exemptions de salons.
+- [ ] Cache borné uniquement si utile ; invalidation lors des changements et cohérence avec la base.
+Sortie : démarrage/arrêt/reconnexion simulés, migrations neuves et réexécutées, isolation multi-serveur, permissions/ID invalides, échec DB et reprise ; aucun test sur serveur réel sans autorisation.
+
+## M03 — Incidents, sanctions et audit (P0)
+
+Dépendances : M02. Propriétaires : Rust pour propositions ; Gateway/SQL pour exécution et état.
+- [ ] Pipeline normalisation → détection → corrélation → politique → autorisation fraîche → intention persistée → action → résultat → réconciliation.
+- [ ] Typologie et gravité explicables, preuves minimisées, politique de priorité, une action logique par incident, état pending/succeeded/failed/unknown/reconciled, limites des retries.
+- [ ] Attribution d'audit bornée par acteur/cible/action et fenêtre ; ambiguïté = pas de sanction acteur. Ignorer les actions propres, dédupliquer événements, traiter ordre variable.
+- [ ] Exécution ciblée : suppression, avertissement/log, timeout, kick/ban uniquement selon politique explicite proportionnée et vérifiée ; jamais de sanction de masse automatique.
+- [ ] Quarantaine, permissions précédentes, libération/retry et conflits admin ; contrôle whitelist (exemption de sanctions, pas de corrections). Audit de résultat réel et revue humaine.
+- [ ] Rétention/purge, redaction, accès aux logs, limites de débit et confidentialité ; traitement des actions manuelles.
+Sortie : tests d'autorisation, doublons, race, échec Discord, crash après intention/après effet, reprise, absence d'attribution, corrections trusted, actions du bot, données sensibles non loguées.
+
+## M04 — Content Guard / AutoMod (P0)
+
+Dépendances : M03. Propriétaires : Rust/Gateway.
+- [ ] Détection flood et répétitions, fenêtres bornées par serveur/auteur/salon, mentions massives/everyone/ping ; slowmode configurable avec restauration.
+- [ ] URL normalisées et analysées localement, invitations, phishing/scam, domaines bloqués et autorisés, obfuscation/Unicode, liens malveillants sans fetch arbitraire.
+- [ ] Pièces jointes : règles de métadonnées, extensions, limites ; ne pas télécharger/exécuter les fichiers par défaut. Mots interdits configurables, limites et exceptions.
+- [ ] AutoMod natif Discord : synchronisation idempotente et gestion des limites/permissions, respect des règles administrateur légitimes.
+- [ ] Messages créés/modifiés/supprimés ; invalider les résultats obsolètes, ne pas compter deux fois une édition, éviter les doublons AutoMod/bot, ignorer bots/webhooks selon politique dédiée.
+Sortie : fixtures positives/négatives, faux positifs légitimes, variantes Unicode/URL et entrées volumineuses, règles concurrentes, seuils et révision, dégradation sans IA, benchmark local.
+
+## M05 — Raid Guard et protection d'urgence (P0)
+
+Dépendances : M03. Propriétaires : Rust/Gateway/SQL.
+- [ ] Fenêtres d'arrivées, signaux âge de compte/bot, réglages par serveur et seuils ; aucune sanction automatique sur âge seul sans politique explicite.
+- [ ] Corrélation de rafales et signaux, risque, expiration, cooldown, escalade proportionnée, protection contre répétition.
+- [ ] Lockdown/panic mode : activation manuelle autorisée et automatique selon politique, plan de ressources, capture allow/deny/absent avant action, durée et libération durable.
+- [ ] Restaurer sans écraser un changement admin ultérieur ; gestion de conflit, état partiel, permissions manquantes et reprise après redémarrage.
+Sortie : simulation normale/raid, isolation, concurrence, erreurs, redémarrage pendant lock/unlock, expiration et récupération. Pas de verrouillage irréversible ou sanction de masse.
+
+## M06 — Nuke Guard et intégrité serveur (P0)
+
+Dépendances : M03, M05 ; restauration dépend de M07, peut être livrée après lui sans déclarer M06 complet avant intégration.
+- [ ] Corréler actions massives sur salons/rôles (création/suppression), membres (ban/kick/timeout/unban), octrois de rôles ; identifier acteur seulement avec preuve suffisante.
+- [ ] Détecter escalade de permissions et changements destructeurs, appliquer rollback ciblé vérifié ; protéger paramètres serveur, vanité, emojis/stickers, webhooks, applications et AutoMod selon capacités Discord.
+- [ ] Traiter webhooks abusifs et bots non autorisés sans supposer que tous sont malveillants ; éviter boucle d'auto-correction.
+- [ ] Quarantaine de l'acteur attribué selon politique, déclenchement d'urgence, plan de restauration de ressources manquantes ; pas de mutation incontrôlée ni de recréation de ressources illégitimes.
+Sortie : fixtures audit ambigu/retardé, multi-actions, hiérarchie, corrections partielles, actions propres, changements admin légitimes, restauration intégrée et limites Discord documentées.
+
+## M07 — Recovery et sauvegardes (P0 ; S3 P1)
+
+Dépendances : M02/M03. Propriétaires : Go pour archives/plans ; Gateway pour capture/restauration Discord et DB cohérente.
+- [ ] Snapshot versionné des ressources restaurables, permissions/positions/relations, identifiants et checksum ; capture cohérente, debounce, file d'écriture bornée et exclusion des ressources non gérables.
+- [ ] Écriture temporaire + publication atomique, historique, rétention, validation de schéma/tailles/chemins, import/export sans fuite, contrôle de tenant.
+- [ ] Plan de restauration additive : prévisualisation, remappage des IDs, dépendances/overwrites, permissions, confirmation propriétaire liée au plan, expiration ; pas de suppression automatique.
+- [ ] Reprise, idempotence, résultats partiels et réconciliation ; ne jamais recréer deux fois une ressource déjà restaurée.
+- [ ] Sauvegarde SQLite cohérente via API supportée, test d'ouverture/intégrité et restauration hors production ; RPO/RTO documentés et mesurés.
+- [ ] P1 : transfert S3 compatible TLS, identifiants de stockage limités, timeout/retry, intégrité après upload, échec externe n'efface jamais copie locale.
+Sortie : archives valides/corrompues/malveillantes, crash et disque plein, restore dry-run et reprise, DB WAL active, validation du backup restauré ; S3 uniquement si activé.
+
+## M08 — Identity Guard (P1)
+
+Dépendances : M02/M03.
+- [ ] Vérification via Discord, défi aléatoire à usage unique et expiration, limitation de tentatives, consommation atomique, isolation serveur/membre.
+- [ ] Attribution/retrait de rôle selon hiérarchie, récupération après erreur Discord, configuration et revue staff avec contrôle d'accès.
+- [ ] Signaux non intrusifs, âge minimal configurable et revue humaine ; aucune collecte IP/fingerprint, aucune assimilation automatique à un double compte.
+- [ ] Rétention explicite, purge des workflows et données ; minimisation, suppression/export autorisés si nécessaire.
+Sortie : replay, expiration, concurrence, tentative inter-serveur, reprise, rôle inaccessible et purge testés. L'échec de vérification ne déclenche pas automatiquement un ban.
+
+## M09 — Dashboard Discord, audit et i18n (P0)
+
+Dépendances : M02/M03 ; panneaux activés au fur et à mesure des capacités M04–M08.
+- [ ] /config, /status, /help ; commandes incident/urgence/quarantaine/backup uniquement si elles apportent un accès opérationnel réel.
+- [ ] Panneaux groupés par famille, états actif/désactivé/dégradé/non disponible, valeurs et erreurs lisibles, setup minimal et contrôle des permissions.
+- [ ] Autorisation à chaque interaction, liaison à l'utilisateur/serveur, expiration, confirmation sensible, protection contre double clic/rejeu ; limites Discord.
+- [ ] Journaux structurés de sécurité, filtrage et accès ; pas de logs de contenu généralisés. Indicateurs de santé et alertes opérationnelles utiles.
+- [ ] Catalogues fr/en/de à clés stables, interpolation sûre, pluriels, fallback, parité ; aucun texte métier dupliqué dans les moteurs.
+Sortie : tests des parcours et accès, changements de config persistés, actions sensibles, catalogue complet, composants valides, logs non trompeurs.
+
+## M10 — Compatibilité, migration et validation système (P0)
+
+Dépendances : M04–M07, M09 ; M08 si activé.
+- [ ] Établir matrice de comportement cible versus référence autorisée ; cas à conserver, fusionner, supprimer, dégrader explicitement. Pas de copie du dépôt privé dans ce dépôt public.
+- [ ] Si migration demandée et autorisée : inventaire de schéma/données, mapping config/whitelist/états lockdown/quarantaine/snapshots, migration à sec sur copie anonymisée, contrôle compteurs et intégrité, rapport des champs abandonnés et rollback. Aucun transfert de données réelles non autorisé.
+- [ ] Tests unitaires, contrats cross-langages, intégration Discord simulée, replay synthétique, fuzzing ciblé parsing/archives/FFI, concurrence et crash-recovery ; tests négatifs permissions et isolation.
+- [ ] Mesurer latences p50/p95/p99, mémoire et débit selon baseline M01, limites et temps de récupération ; aucune promesse de gain non mesuré.
+- [ ] Review indépendante sur auth, actions, stockage, FFI, archives et secrets ; résoudre findings critiques/hauts.
+Sortie : matrice P0 entièrement prouvée, risques résiduels explicites, Quality Gate PASS avant candidature release.
+
+## M11 — Déploiement et exploitation (P0)
+
+Dépendances : M10.
+- [ ] Docker reproductible multi-stage, image minimale non-root, toolchains et dépendances verrouillées, composants optionnels absents si inutilisés.
+- [ ] Railway ou équivalent : une instance, volume persistant, secrets, health/readiness selon plateforme, arrêt ordonné, migration contrôlée ; pas de double consommateur Discord.
+- [ ] CI complète build/lint/test/contrats/migrations/image/audit, SBOM et vérification de supply chain proportionnée ; branch protection à configurer avec autorisation.
+- [ ] Runbooks démarrage, panne Discord/DB/worker, incident critique, récupération/restauration, sauvegarde, rotation secrets, mise à niveau et rollback ; procédure de vulnérabilité.
+- [ ] Staging autorisé avec bot/serveur de test, validation des intents/permissions/rate limits et arrêt/redémarrage ; aucune production avant accord explicite.
+- [ ] Release versionnée, changelog, documentation utilisateur minimale, preuve de restore et compatibilité.
+Sortie : répétition staging et rollback prouvés, aucune régression critique/haute, P0 PASS. Déploiement effectif soumis à autorisation.
+
+## M12 — Signaux secondaires (P2, décision par fonctionnalité)
+
+Dépendances : M10. Évaluer séparément ghost-ping, honeypot, usurpation, profils/liens adultes et plafond de rôle : usage réel, faux positifs, confidentialité, coût et limites Discord. Un module refusé reste exclu, pas de stub. Ne créer une règle qu'avec décision documentée, test négatif et intégration au moteur existant.
+Sortie : décision conserver/rejeter pour chaque fonction ; si retenue, critères et régression prouvés.
+
+## M13 — Intelligence Python facultative (P2)
+
+Dépendances : M04/M10, usage démontré et accord explicite.
+- [ ] Comparer utilité aux règles locales sur corpus synthétique/autorisé ; métriques précision/rappel, faux positifs et coût. Choisir fournisseur/modèle seulement après évaluation et revue confidentialité.
+- [ ] Worker local à contrat versionné, entrée minimisée, validation stricte du résultat, timeout, quotas, circuit breaker et annulation ; pas de réseau quand désactivé.
+- [ ] Classification tardive et facultative ; aucune mutation Discord, aucun secret Discord, aucune sanction irréversible sur résultat seul, révision message/politique revalidée.
+- [ ] Tests provider mocké, erreurs, délais, sortie invalide, prompt injection, panne et confidentialité ; aucun contenu réel envoyé sans autorisation.
+Sortie : amélioration démontrée et coût accepté, protections locales autonomes, opt-in. Sinon ne pas déployer le worker ; cinq langages restent la cible et non un quota artificiel de code.
+
+## M14 — Interfaces externes (P2)
+
+Dépendances : M08/M09/M10, besoin et autorisation explicites.
+- [ ] Décider séparément dashboard/API externe et vérification web ; ne pas ajouter de service pour dupliquer /config.
+- [ ] Si accepté : authentification/autorisation par serveur et action, assertion versionnée courte liée à requête et nonce à usage unique, replay refusé, TLS, CSRF/CORS adaptés, quotas, journal redigé, révocation/expiration.
+- [ ] Vérification web facultative sans collecte IP/fingerprint, fallback Discord toujours fonctionnel, aucun droit supplémentaire implicite.
+- [ ] Tests de rejeu, cross-tenant, permissions, saturation, indisponibilité, expiration et confidentialité.
+Sortie : revue sécurité et tests d'intégration ; sinon fermeture documentée du jalon sans implémentation.
+
+## M15 — Maintenance continue (après release)
+
+- [ ] Suivi de la compatibilité Discord, des dépendances et vulnérabilités ; mises à jour ciblées avec preuve de régression.
+- [ ] Exercices réguliers de restauration et revue des incidents/faux positifs, rétention, performance et coût ; ajustements de seuils mesurés.
+- [ ] Suppression du code mort et des options inutilisées ; aucune expansion de fonctionnalités sans besoin documenté.
+- [ ] Évaluer scaling uniquement sur métriques ; état partagé atomique, partitionnement/ordre par serveur et reprise doivent être prouvés avant toute seconde instance.
+
+## Suivi et règle de clôture
+
+Pour chaque tranche : ID de jalon, périmètre exact, critères, preuves, diff, risques, statut PASS/PARTIAL/BLOCKED. Ne cocher une case que sur preuve réelle. Un jalon P2 non retenu est marqué rejeté avec raison, pas implémenté. M06/M07 peuvent avancer par tranches indépendantes mais la restauration intégrée est obligatoire pour la release. Les commandes et versions ne deviennent officielles qu'après leur création et validation. Toute modification de périmètre ou architecture est une décision explicite, pas une initiative silencieuse de Codex.

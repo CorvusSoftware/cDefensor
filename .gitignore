@@ -1,0 +1,27 @@
+# Secrets and local data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/data/
+/backups/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+# Build outputs and caches
+node_modules/
+dist/
+target/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+coverage/
+*.log
+.DS_Store
+# Local task state (durable project notes remain tracked)
+.aicode/tasks/current/
