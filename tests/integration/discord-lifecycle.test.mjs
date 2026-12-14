@@ -21,7 +21,7 @@ function setup(t) {
   let destroyCount = 0;
   const native = loadGuard();
   const events = [];
-  const guard = { validateMemberJoined(payload) {
+  const guard = { proposeRaidReview: (...args) => native.proposeRaidReview(...args), validateMemberJoined(payload) {
     const result = native.validateMemberJoined(payload);
     events.push(JSON.parse(result));
     return result;
@@ -293,5 +293,38 @@ test("validated arrivals are persisted once only in observe mode", async (t) => 
     assert.equal(rows[0].event_id, s.events[0].event_id);
     assert.equal(rows[0].member_id, arrival.id);
     assert.equal(rows[0].policy_revision, 2);
+  } finally { db.close(); }
+});
+
+test("threshold crossing persists a review and incident once through the real native flow", async (t) => {
+  const s = setup(t);
+  const initial = openStorage(s.dataDirectory);
+  initial.registerGuild(guildId);
+  initial.setMemberPolicy(guildId, 1, "observe", 2, 60);
+  initial.close();
+  const done = s.run();
+  const guild = readyGuild(s);
+  const timestamp = Date.now() - 1000;
+  for (const id of ["41", "42", "42", "43"]) {
+    s.client.emit(Events.GuildMemberAdd, { ...member(guild, id), joinedTimestamp: timestamp });
+  }
+  await turn();
+  s.controller.abort();
+  await done;
+  const db = new DatabaseSync(join(s.dataDirectory, "cdefensor.sqlite"), { readOnly: true });
+  try {
+    const rows = db.prepare(`
+      SELECT o.*, e.guild_id, e.member_id, e.policy_revision
+      FROM member_observations o JOIN member_events e USING (event_id)
+    `).all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event_id, s.events[1].event_id);
+    assert.equal(rows[0].member_id, "42");
+    assert.equal(rows[0].guild_id, guildId);
+    assert.equal(rows[0].policy_revision, 2);
+    assert.equal(rows[0].recommendation, "review");
+    assert.equal(rows[0].reason_code, "RAID_THRESHOLD_EXCEEDED");
+    assert.equal(rows[0].observed_members, 2);
+    assert.notEqual(rows[0].incident_id, rows[0].decision_id);
   } finally { db.close(); }
 });

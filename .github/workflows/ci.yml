@@ -72,7 +72,7 @@ jobs:
           cargo build --locked --release
           cp target/release/libcdefensor_guard.so target/release/cdefensor_guard.node
       - name: Exercise TypeScript and Rust boundary
-        run: node --test tests/integration/guard.test.mjs tests/integration/discord-lifecycle.test.mjs tests/integration/access.test.mjs
+        run: node --test tests/integration/guard.test.mjs tests/integration/discord-lifecycle.test.mjs tests/integration/access.test.mjs tests/integration/member-observations.test.mjs
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
         with:
           go-version-file: tools/recovery/go.mod
