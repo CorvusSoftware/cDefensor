@@ -30,6 +30,10 @@ test("native contract rejects invalid events without disclosing their values", (
     assert.throws(() => validateMemberJoined(guard, candidate), { message: "INVALID_EVENT" });
   }
   assert.throws(() => validateMemberJoined(guard, undefined), { message: "INVALID_EVENT" });
+  assert.throws(() => validateMemberJoined(guard, 1n), { message: "INVALID_EVENT" });
+  const cyclic = {};
+  cyclic.self = cyclic;
+  assert.throws(() => validateMemberJoined(guard, cyclic), { message: "INVALID_EVENT" });
 });
 
 test("native boundary rejects malformed or oversized input and remains usable", () => {
@@ -37,5 +41,17 @@ test("native boundary rejects malformed or oversized input and remains usable", 
   assert.throws(() => guard.validateMemberJoined("a".repeat(1025)), { message: "PAYLOAD_TOO_LARGE" });
   assert.throws(() => guard.validateMemberJoined("é".repeat(513)), { message: "PAYLOAD_TOO_LARGE" });
   assert.throws(() => validateMemberJoined(guard, "x".repeat(1025)), { message: "PAYLOAD_TOO_LARGE" });
+  assert.deepEqual(JSON.parse(validateMemberJoined(guard, event)), event);
+});
+
+test("native boundary rejects ambiguous top-level JSON keys", () => {
+  const raw = JSON.stringify(event);
+  for (const duplicate of [
+    '"schema_version":2,',
+    '"guild_id":"42",',
+    '"\\u0067uild_id":"42",',
+  ]) {
+    assert.throws(() => guard.validateMemberJoined("{" + duplicate + raw.slice(1)), { message: "INVALID_EVENT" });
+  }
   assert.deepEqual(JSON.parse(validateMemberJoined(guard, event)), event);
 });

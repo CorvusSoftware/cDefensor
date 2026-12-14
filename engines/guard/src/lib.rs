@@ -1,8 +1,9 @@
-use std::sync::OnceLock;
+use std::{fmt, sync::OnceLock};
 
 use napi::{Error, Result, Status};
 use napi_derive::napi;
-use serde_json::Value;
+use serde_core::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
+use serde_json::{Map, Value};
 
 const MAX_PAYLOAD_BYTES: usize = 1024;
 const MEMBER_JOINED_SCHEMA: &str =
@@ -10,13 +11,52 @@ const MEMBER_JOINED_SCHEMA: &str =
 
 static VALIDATOR: OnceLock<Option<jsonschema::Validator>> = OnceLock::new();
 
+// The event schema is flat. Reject repeated top-level keys before schema validation;
+// serde_json::Value alone would silently retain the last value.
+struct UniqueEvent(Value);
+
+impl<'de> Deserialize<'de> for UniqueEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct EventVisitor;
+
+        impl<'de> Visitor<'de> for EventVisitor {
+            type Value = UniqueEvent;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an event object with unique keys")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut access: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut fields = Map::new();
+                while let Some((key, value)) = access.next_entry::<String, Value>()? {
+                    if fields.insert(key, value).is_some() {
+                        return Err(de::Error::custom("duplicate event key"));
+                    }
+                }
+                Ok(UniqueEvent(Value::Object(fields)))
+            }
+        }
+
+        deserializer.deserialize_map(EventVisitor)
+    }
+}
+
 #[napi]
 pub fn validate_member_joined(payload: String) -> Result<String> {
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(Error::new(Status::InvalidArg, "PAYLOAD_TOO_LARGE"));
     }
-    let event: Value = serde_json::from_str(&payload)
-        .map_err(|_| Error::new(Status::InvalidArg, "INVALID_JSON"))?;
+    let UniqueEvent(event) = serde_json::from_str(&payload).map_err(|error| {
+        let code = if error.is_data() {
+            "INVALID_EVENT"
+        } else {
+            "INVALID_JSON"
+        };
+        Error::new(Status::InvalidArg, code)
+    })?;
 
     let validator = VALIDATOR
         .get_or_init(|| {
