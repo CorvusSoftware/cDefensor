@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -65,7 +66,8 @@ function setup(t) {
     const read = new DatabaseSync(join(directory, "cdefensor.sqlite"), { readOnly: true });
     try { return read.prepare("SELECT * FROM manual_timeouts").get(); } finally { read.close(); }
   };
-  return { incident, raw, writes, run, action, storage: () => storage, lose: () => { lose = true; },
+  return { directory, incident, raw, writes, run, action, storage: () => storage, lose: () => { lose = true; },
+    close: () => storage.close(),
     restart: () => { storage.close(); storage = openStorage(directory); } };
 }
 
@@ -165,4 +167,140 @@ test("expired pending action cannot dispatch and terminal history is retained fr
   assert.equal(s.action().status, "failed");
   s.storage().purgeManualTimeouts(expired + 86400001);
   assert.equal(s.action(), undefined);
+});
+
+test("owner can recover a lost action ID after incident expiry, even with execution disabled", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const row = s.action();
+  s.storage().claimManualTimeout(guild, row.action_id, owner, Date.now());
+  s.storage().purgeMemberEvents(Date.now() + 86400001);
+  s.restart();
+  assert.match(await s.run("list", null, { disabled: true }), new RegExp(row.action_id));
+  assert.doesNotMatch(await s.run("list", null, { actor: "11" }), new RegExp(row.action_id));
+  assert.match(await s.run("status", row.action_id, { disabled: true }), /Requested until/);
+  assert.equal(s.writes.length, 0);
+});
+
+test("recovery listing is bounded, cursor-scoped and includes only unresolved rows", async t => {
+  const s = setup(t);
+  s.close();
+  const db = new DatabaseSync(join(s.directory, "cdefensor.sqlite"));
+  const other = "9007199254740994", now = Date.now();
+  const ids = [];
+  let foreign;
+  try {
+    db.prepare("INSERT INTO guilds VALUES (?)").run(other);
+    const insert = db.prepare(`
+      INSERT INTO manual_timeouts (action_id, incident_id, guild_id, member_id, joined_at,
+        policy_revision, prepared_by, created_ms, status, requested_until)
+      VALUES (?, ?, ?, ?, ?, 2, ?, ?, ?, ?)
+    `);
+    for (let i = 0; i < 7; i++) {
+      const id = randomUUID();
+      ids.push(id);
+      insert.run(id, randomUUID(), guild, String(100 + i), s.raw.joined_at, owner, now - 1000 + i,
+        "unknown", new Date(now + 60000).toISOString());
+    }
+    const pending = randomUUID();
+    ids.push(pending);
+    insert.run(pending, randomUUID(), guild, "200", s.raw.joined_at, owner, now, "pending", null);
+    insert.run(randomUUID(), randomUUID(), guild, "201", s.raw.joined_at, owner, now - 120001, "pending", null);
+    foreign = randomUUID();
+    insert.run(foreign, randomUUID(), other, "123", s.raw.joined_at, owner, now, "pending", null);
+  } finally { db.close(); }
+  s.restart();
+  const first = s.storage().listUnresolvedTimeouts(guild, null);
+  assert.deepEqual(first.actions.map(x => x.action_id), ids.slice(0, 5));
+  assert.equal(first.next_cursor, ids[4]);
+  const second = s.storage().listUnresolvedTimeouts(guild, first.next_cursor);
+  assert.deepEqual(second.actions.map(x => x.action_id), ids.slice(5));
+  assert.equal(second.next_cursor, null);
+  assert.throws(() => s.storage().listUnresolvedTimeouts(guild, foreign), { message: "TIMEOUT_UNAVAILABLE" });
+  assert.doesNotMatch(await s.run("list", foreign), new RegExp(foreign));
+});
+
+const childSource = `
+  import assert from "node:assert/strict";
+  import { writeFileSync } from "node:fs";
+  const [storageUrl, executorUrl, directory, actionId, mode, marker] = process.argv.slice(1);
+  const { openStorage } = await import(storageUrl);
+  const { executeManualTimeout } = await import(executorUrl);
+  const storage = openStorage(directory);
+  const guild = "9007199254740993", owner = "10", target = "42", bot = "13";
+  const row = storage.getManualTimeout(guild, actionId);
+  const raw = { user: { id: target }, joined_at: row.joined_at, roles: [], communication_disabled_until: null };
+  const rest = {
+    async get(path, { signal }) {
+      signal.throwIfAborted();
+      if (path === "/guilds/" + guild) return { id: guild, owner_id: owner };
+      if (path.endsWith("/roles")) return [{ id: guild, position: 0, permissions: "0" },
+        { id: "100", position: 3, permissions: "1099511627776" }];
+      if (path.endsWith("/" + owner)) return { user: { id: owner }, roles: [] };
+      if (path.endsWith("/" + bot)) return { user: { id: bot }, roles: ["100"] };
+      if (path.endsWith("/" + target)) return { ...raw };
+      throw Error("unexpected route");
+    },
+    async patch(path, { body }) {
+      assert.equal(path, "/guilds/" + guild + "/members/" + target);
+      assert.equal(storage.getManualTimeout(guild, actionId).status, "unknown");
+      if (mode === "after") writeFileSync(marker, body.communication_disabled_until);
+      process.kill(process.pid, "SIGKILL");
+    },
+  };
+  await executeManualTimeout(rest, storage, row, owner, bot, new AbortController().signal, () => true);
+  throw Error("expected SIGKILL");
+`;
+
+for (const mode of ["before", "after"]) {
+  test("SIGKILL " + mode + " simulated external effect leaves unknown and never replays", async t => {
+    const s = setup(t);
+    await s.run("prepare", s.incident);
+    const row = s.action(), marker = join(s.directory, "simulated-effect");
+    s.close();
+    const child = spawnSync(process.execPath, [...process.execArgv, "--input-type=module", "-e", childSource,
+      new URL("../../apps/gateway/dist/persistence/storage.js", import.meta.url).href,
+      new URL("../../apps/gateway/dist/enforcement/manual-timeout.js", import.meta.url).href,
+      s.directory, row.action_id, mode, marker], { encoding: "utf8", timeout: 10000 });
+    assert.equal(child.signal, "SIGKILL", child.stderr);
+    s.restart();
+    const unknown = s.action();
+    assert.equal(unknown.status, "unknown");
+    assert.equal(unknown.action_id, row.action_id);
+    assert.equal(existsSync(marker), mode === "after");
+    if (mode === "after") s.raw.communication_disabled_until = readFileSync(marker, "utf8");
+    await s.run("confirm", row.action_id);
+    assert.equal(s.writes.length, 0);
+    await s.run("reconcile", row.action_id);
+    if (mode === "after") {
+      assert.equal(s.action().status, "reconciled");
+      assert.equal(s.action().outcome, "MATCHED");
+    } else {
+      assert.equal(s.action().status, "unknown");
+      t.mock.method(Date, "now", () => Date.parse(unknown.requested_until) + 60001);
+      await s.run("reconcile", row.action_id);
+      assert.equal(s.action().status, "reconciled");
+      assert.equal(s.action().outcome, "UNCONFIRMED");
+    }
+    assert.equal(s.writes.length, 0);
+  });
+}
+
+test("administrative timeout change after lost response is never overwritten by reconciliation", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  s.lose();
+  const id = s.action().action_id;
+  await s.run("confirm", id);
+  const requested = Date.parse(s.action().requested_until);
+  const adminUntil = new Date(requested + 3600000).toISOString();
+  s.raw.communication_disabled_until = adminUntil;
+  await s.run("reconcile", id);
+  assert.equal(s.action().status, "unknown");
+  t.mock.method(Date, "now", () => requested + 60001);
+  await s.run("reconcile", id);
+  assert.equal(s.action().status, "reconciled");
+  assert.equal(s.action().outcome, "UNCONFIRMED");
+  assert.equal(s.raw.communication_disabled_until, adminUntil);
+  assert.equal(s.writes.length, 1);
 });

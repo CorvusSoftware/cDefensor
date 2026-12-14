@@ -32,6 +32,12 @@ function decode(row: Record<string, unknown> | undefined): TimeoutAction {
 
 export function manualTimeouts(db: DatabaseSync) {
   const get = db.prepare("SELECT * FROM manual_timeouts WHERE guild_id = ? AND action_id = ?");
+  const unresolved = db.prepare(`
+    SELECT * FROM manual_timeouts
+    WHERE guild_id = ? AND (status = 'unknown' OR (status = 'pending' AND created_ms BETWEEN ? AND ?))
+      AND (created_ms > ? OR (created_ms = ? AND action_id > ?))
+    ORDER BY created_ms, action_id LIMIT 6
+  `);
   const byIncident = db.prepare("SELECT * FROM manual_timeouts WHERE guild_id = ? AND incident_id = ?");
   const eligible = db.prepare(`
     SELECT e.member_id, e.occurred_at, e.policy_revision
@@ -78,6 +84,16 @@ export function manualTimeouts(db: DatabaseSync) {
   purgeManualTimeouts();
   return {
     getManualTimeout, purgeManualTimeouts,
+    listUnresolvedTimeouts(guildId: string, cursor: string | null, now = Date.now()) {
+      if (!isSnowflake(guildId) || !Number.isSafeInteger(now) || now < 120000) {
+        throw new Error("TIMEOUT_UNAVAILABLE");
+      }
+      const after = cursor === null ? null : getManualTimeout(guildId, cursor);
+      const start = after?.created_ms ?? 0;
+      const rows = unresolved.all(guildId, now - 120000, now, start, start, after?.action_id ?? "").map(decode);
+      const actions = rows.slice(0, 5);
+      return { actions, next_cursor: rows.length > 5 ? actions[4]?.action_id ?? null : null };
+    },
     getTimeoutSource: source,
     prepareManualTimeout(guildId: string, incidentId: string, actor: string, prior: string | null, now: number): TimeoutAction {
       if (!isSnowflake(actor)) throw new Error("TIMEOUT_UNAVAILABLE");
