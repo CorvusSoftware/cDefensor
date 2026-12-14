@@ -1,0 +1,54 @@
+import { MessageFlags } from "discord.js";
+import type { ChatInputCommandInteraction } from "discord.js";
+import type { openStorage } from "../persistence/storage.js";
+import { isUuidV4 } from "../identifiers.js";
+import { isGuildOwner } from "../permissions/access.js";
+
+const messages = {
+  en: { denied: "Only the server owner can review incidents.", unavailable: "Incident review unavailable.", empty: "No recent incidents.", pending: "Awaiting confirmation", succeeded: "Acknowledged", cancelled: "Cancelled", unreviewed: "Not reviewed", scope: "Local acknowledgement only; no Discord sanction.", action: "Action ID", members: "Observed members", conflict: "Review already resolved differently." },
+  fr: { denied: "Seul le propriétaire peut examiner les incidents.", unavailable: "Revue indisponible.", empty: "Aucun incident récent.", pending: "En attente de confirmation", succeeded: "Acquitté", cancelled: "Annulé", unreviewed: "Non examiné", scope: "Acquittement local uniquement ; aucune sanction Discord.", action: "ID d'action", members: "Membres observés", conflict: "La revue a déjà été résolue autrement." },
+  de: { denied: "Nur der Servereigentümer kann Vorfälle prüfen.", unavailable: "Vorfallprüfung nicht verfügbar.", empty: "Keine aktuellen Vorfälle.", pending: "Bestätigung ausstehend", succeeded: "Bestätigt", cancelled: "Abgebrochen", unreviewed: "Nicht geprüft", scope: "Nur lokale Bestätigung; keine Discord-Sanktion.", action: "Aktions-ID", members: "Beobachtete Mitglieder", conflict: "Prüfung bereits anders abgeschlossen." },
+};
+
+export async function handleIncidents(
+  interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
+  signal: AbortSignal, current: () => boolean,
+): Promise<void> {
+  const language = interaction.locale === "fr" ? messages.fr : interaction.locale === "de" ? messages.de : messages.en;
+  const guildId = interaction.guildId;
+  if (!guildId || !interaction.inGuild() || signal.aborted || !current() ||
+      interaction.replied || interaction.deferred) return;
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  let content = language.unavailable;
+  try {
+    const operation = interaction.options.getString("operation", true);
+    const id = interaction.options.getString("id");
+    if (operation === "list" ? id !== null :
+        !["prepare", "confirm", "cancel"].includes(operation) || !isUuidV4(id)) {
+      throw new Error("INVALID_REVIEW_CONTEXT");
+    }
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+    const actor = interaction.user.id;
+    const owner = await isGuildOwner(interaction.client.rest, guildId, actor, bounded);
+    bounded.throwIfAborted();
+    if (!current()) return;
+    if (!owner) {
+      content = language.denied;
+    } else if (operation === "list") {
+      const incidents = storage.listIncidentReviews(guildId);
+      content = incidents.length ? incidents.map((incident) => [
+        incident.incident_id, incident.decided_at,
+        language.members + ": " + incident.observed_members,
+        incident.review ? language[incident.review.status] + " (" + incident.review.action_id + ")" : language.unreviewed,
+      ].join(" | ")).join("\n") : language.empty;
+      content += "\n" + language.scope;
+    } else if (isUuidV4(id)) {
+      const review = operation === "prepare" ? storage.prepareIncidentReview(guildId, id, actor) :
+        storage.resolveIncidentReview(guildId, id, actor, operation === "confirm" ? "succeeded" : "cancelled");
+      content = [language[review.status], language.action + ": " + review.action_id, language.scope].join("\n");
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === "REVIEW_STATE_CONFLICT") content = language.conflict;
+  }
+  if (!signal.aborted && current()) await interaction.editReply({ content, allowedMentions: { parse: [] } });
+}

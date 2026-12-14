@@ -1,0 +1,86 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { isSnowflake, isUuidV4 } from "../identifiers.js";
+
+const RETENTION_MS = 86400000;
+
+// A review is a local acknowledgement, not a Discord moderation action.
+export function incidentReviews(db: DatabaseSync) {
+  const list = db.prepare(`
+    SELECT o.incident_id, o.decided_at, o.observed_members, r.action_id, r.status
+    FROM member_observations o JOIN member_events e USING (event_id)
+    LEFT JOIN incident_reviews r USING (incident_id)
+    WHERE e.guild_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
+    ORDER BY o.decided_at DESC, o.incident_id DESC LIMIT 5
+  `);
+  const byIncident = db.prepare(`
+    SELECT r.action_id, r.status FROM incident_reviews r
+    JOIN member_observations o USING (incident_id) JOIN member_events e USING (event_id)
+    WHERE e.guild_id = ? AND o.incident_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
+  `);
+  const byAction = db.prepare(`
+    SELECT r.action_id, r.status FROM incident_reviews r
+    JOIN member_observations o USING (incident_id) JOIN member_events e USING (event_id)
+    WHERE e.guild_id = ? AND r.action_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
+  `);
+  const reserve = db.prepare(`
+    INSERT INTO incident_reviews (action_id, incident_id, prepared_by, created_at, status)
+    SELECT ?, o.incident_id, ?, ?, 'pending'
+    FROM member_observations o JOIN member_events e USING (event_id)
+    WHERE e.guild_id = ? AND o.incident_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
+    ON CONFLICT(incident_id) DO NOTHING
+  `);
+  const resolve = db.prepare(`
+    UPDATE incident_reviews SET status = ?, resolved_by = ?, resolved_at = ?
+    WHERE action_id = ? AND status = 'pending' AND created_at <= ?
+      AND incident_id IN (
+        SELECT o.incident_id FROM member_observations o JOIN member_events e USING (event_id)
+        WHERE e.guild_id = ? AND e.occurred_at > ? AND o.decided_at <= ?
+      )
+  `);
+  function clock(now: number) {
+    if (!Number.isSafeInteger(now) || now < RETENTION_MS) throw new Error("INVALID_REVIEW_CLOCK");
+    return { start: new Date(now - RETENTION_MS).toISOString(), end: new Date(now).toISOString() };
+  }
+  function validate(guildId: string, actorId: string, id: string): void {
+    if (!isSnowflake(guildId) || !isSnowflake(actorId) || !isUuidV4(id)) {
+      throw new Error("INVALID_REVIEW_CONTEXT");
+    }
+  }
+  function result(row: Record<string, unknown> | undefined) {
+    if (!row || !isUuidV4(row.action_id) ||
+        (row.status !== "pending" && row.status !== "succeeded" && row.status !== "cancelled")) {
+      throw new Error("REVIEW_UNAVAILABLE");
+    }
+    return { action_id: row.action_id, status: row.status };
+  }
+  return {
+    listIncidentReviews(guildId: string, now = Date.now()) {
+      if (!isSnowflake(guildId)) throw new Error("INVALID_REVIEW_CONTEXT");
+      const { start, end } = clock(now);
+      return list.all(guildId, start, end).map((row) => {
+        if (!isUuidV4(row.incident_id) || typeof row.decided_at !== "string" ||
+            typeof row.observed_members !== "number") throw new Error("REVIEW_UNAVAILABLE");
+        return { incident_id: row.incident_id, decided_at: row.decided_at,
+          observed_members: row.observed_members,
+          review: row.action_id === null ? null : result(row) };
+      });
+    },
+    prepareIncidentReview(guildId: string, incidentId: string, actorId: string, now = Date.now()) {
+      validate(guildId, actorId, incidentId);
+      const { start, end } = clock(now);
+      reserve.run(randomUUID(), actorId, end, guildId, incidentId, start, end);
+      return result(byIncident.get(guildId, incidentId, start, end));
+    },
+    resolveIncidentReview(guildId: string, actionId: string, actorId: string,
+      status: "succeeded" | "cancelled", now = Date.now()) {
+      validate(guildId, actorId, actionId);
+      if (status !== "succeeded" && status !== "cancelled") throw new Error("INVALID_REVIEW_CONTEXT");
+      const { start, end } = clock(now);
+      resolve.run(status, actorId, end, actionId, end, guildId, start, end);
+      const review = result(byAction.get(guildId, actionId, start, end));
+      if (review.status !== status) throw new Error("REVIEW_STATE_CONFLICT");
+      return review;
+    },
+  };
+}

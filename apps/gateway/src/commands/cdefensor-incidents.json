@@ -1,0 +1,73 @@
+{
+  "name": "cdefensor-incidents",
+  "description": "List and acknowledge security observations (owner only)",
+  "description_localizations": {
+    "fr": "Consulter et acquitter les observations de sécurité (propriétaire)",
+    "de": "Sicherheitsbeobachtungen anzeigen und bestätigen (Eigentümer)"
+  },
+  "type": 1,
+  "default_member_permissions": "8",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 3,
+      "name": "operation",
+      "description": "Review operation",
+      "description_localizations": {
+        "fr": "Opération de revue",
+        "de": "Prüfvorgang"
+      },
+      "required": true,
+      "choices": [
+        {
+          "name": "List",
+          "value": "list",
+          "name_localizations": {
+            "fr": "Lister",
+            "de": "Auflisten"
+          }
+        },
+        {
+          "name": "Prepare",
+          "value": "prepare",
+          "name_localizations": {
+            "fr": "Préparer",
+            "de": "Vorbereiten"
+          }
+        },
+        {
+          "name": "Confirm",
+          "value": "confirm",
+          "name_localizations": {
+            "fr": "Confirmer",
+            "de": "Bestätigen"
+          }
+        },
+        {
+          "name": "Cancel",
+          "value": "cancel",
+          "name_localizations": {
+            "fr": "Annuler",
+            "de": "Abbrechen"
+          }
+        }
+      ]
+    },
+    {
+      "type": 3,
+      "name": "id",
+      "description": "Incident UUID for prepare; action UUID for confirm or cancel",
+      "description_localizations": {
+        "fr": "UUID d'incident pour préparer ; UUID d'action pour confirmer ou annuler",
+        "de": "Vorfall-UUID zum Vorbereiten; Aktions-UUID zum Bestätigen oder Abbrechen"
+      },
+      "min_length": 36,
+      "max_length": 36
+    }
+  ]
+}

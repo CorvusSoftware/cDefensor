@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { normalizeMemberJoined } from "../discord/member-joined.js";
-import { isSnowflake } from "../identifiers.js";
+import { isSnowflake, isUuidV4 } from "../identifiers.js";
 import type { Guard } from "../orchestration/guard.js";
 
 const RETENTION_MS = 24 * 60 * 60 * 1000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // Only the gateway owns this database and calls this journal synchronously.
 export function memberEventJournal(
@@ -43,7 +42,7 @@ export function memberEventJournal(
     const earliest = cutoff(now);
     const timestamp = Date.parse(event.occurred_at);
     if (event.schema_version !== 1 || event.kind !== "member_joined" ||
-        typeof event.event_id !== "string" || event.event_id.length !== 36 || !UUID.test(event.event_id) ||
+        !isUuidV4(event.event_id) ||
         !isSnowflake(event.guild_id) || !isSnowflake(event.member_id) || typeof event.is_bot !== "boolean" ||
         typeof event.occurred_at !== "string" || event.occurred_at.length !== 24 ||
         !Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== event.occurred_at) {
