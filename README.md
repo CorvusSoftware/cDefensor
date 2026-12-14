@@ -22,3 +22,7 @@ Il vise à aider les responsables de serveurs à détecter les incidents, contr�
 **Projet en développement.** Les protections sont progressives et ne constituent pas une garantie contre toutes les attaques. Ne pas utiliser en production sans validation adaptée.
 
 [Signaler un problème](https://github.com/CorvusSoftware/cDefensor/issues) · [Contribuer](AGENTS.md)
+
+## Licence
+
+cDefensor est distribué sous licence [GNU AGPL v3.0](LICENSE) (AGPL-3.0-only).
