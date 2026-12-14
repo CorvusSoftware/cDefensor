@@ -90,4 +90,17 @@ CDEFENSOR_DATA_DIR="$(mktemp -d)" npm run check:storage --prefix apps/gateway
 node --test tests/integration/storage.test.mjs
 ```
 
-Sans CDEFENSOR_DATA_DIR, le chemin cible est /data. Les tests utilisent uniquement des répertoires temporaires. La contention d'écriture échoue immédiatement ; cette garantie ne constitue pas un verrou de processus unique. Le singleton, le token et le cycle de vie Discord restent à implémenter avant le démarrage du bot. Ne pas exécuter une migration sur des données de production sans autorisation et sauvegarde.
+Sans CDEFENSOR_DATA_DIR, le chemin cible est /data. Les tests utilisent uniquement des répertoires temporaires. La contention d'écriture échoue immédiatement ; cette garantie ne constitue pas un verrou de processus unique. Le cycle de vie Discord reste à implémenter avant le démarrage du bot. Ne pas exécuter une migration sur des données de production sans autorisation et sauvegarde.
+
+## Préparation du Gateway (M02)
+
+DISCORD_TOKEN est lu uniquement depuis l'environnement ; il est traité comme une valeur opaque, non vide et sans espaces ni caractères de contrôle. Aucun token n'est enregistré ou affiché par le contrôle. CDEFENSOR_DATA_DIR doit être un chemin absolu dédié (défaut /data). La commande npm run check:gateway --prefix apps/gateway valide la configuration puis ouvre et ferme le stockage ; elle crée ou migre la base, sans authentification Discord ni requête réseau. Elle ne confirme pas la validité distante du token et ne démarre pas le bot.
+
+Le stockage maintient une transaction BEGIN IMMEDIATE dans gateway-lock.sqlite, distincte de la base métier. Une seconde ouverture du même répertoire échoue immédiatement. La fermeture libère la réservation ; après arrêt brutal, SQLite et le système libèrent les verrous. Le fichier gateway-lock.sqlite reste sur le volume : ne jamais le supprimer, renommer ni remplacer pendant l'exécution. Cette garantie exige le même répertoire persistant et un filesystem avec verrouillage SQLite fiable ; elle ne protège pas deux volumes distincts ni des programmes contournant le protocole. Aucun support multi-instance.
+
+Tests sur répertoire temporaire, sans token réel :
+
+```sh
+npm run build --prefix apps/gateway
+node --test tests/integration/storage.test.mjs tests/integration/gateway-startup.test.mjs
+```
