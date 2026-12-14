@@ -29,3 +29,5 @@ PR #45 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. À chaq
 PR #46 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Purge périodique des arrivées par lots de 256 avec seuil fixe, arrêt et reprise au démarrage. Purge intégrale inchangée au démarrage et sur saturation. Mesure reproductible via node tests/benchmarks/member-purge.mjs après compilation du Gateway. 199 tests locaux réussis avec Discord simulé.
 
 PR #47 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Sur saturation du journal des arrivées, un seul lot de 256 arrivées expirées au maximum est supprimé dans la transaction avant un unique nouvel essai. Le plafond du serveur impose une purge locale. Seule la purge au démarrage reste intégrale pour ce journal. 201 tests locaux réussis avec Discord simulé.
+
+PR #48 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. cdefensor-audit filter:unknown regroupe unknown, apply_unknown et release_unknown sans réexécution. Curseurs propres au filtre. 203 tests locaux réussis avec Discord simulé. Commande mise à jour à enregistrer avant utilisation réelle.

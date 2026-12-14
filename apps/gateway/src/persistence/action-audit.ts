@@ -34,27 +34,33 @@ export function actionAudit(db: DatabaseSync) {
         OR (status IN ('released', 'failed', 'reconciled') AND updated_ms > ?))
     )
     SELECT * FROM audit WHERE changed_ms <= ?
+      AND (? = 0 OR status IN ('unknown', 'apply_unknown', 'release_unknown'))
       AND (changed_ms < ? OR (changed_ms = ? AND (kind > ? OR (kind = ? AND action_id > ?))))
     ORDER BY changed_ms DESC, kind, action_id LIMIT 6
   `);
   return {
-    listActionAudit(guildId: string, cursor: string | null, now = Date.now()) {
+    listActionAudit(guildId: string, cursor: string | null, now = Date.now(), filter: string | null = null) {
+      if (filter !== null && filter !== "unknown") throw new Error("AUDIT_UNAVAILABLE");
+      const prefix = filter === "unknown" ? "u:" : "";
       if (!isSnowflake(guildId) || !Number.isSafeInteger(now) || now < DAY || now > 8640000000000000) {
         throw new Error("AUDIT_UNAVAILABLE");
       }
       let time = now, kind = "", id = "";
       if (cursor !== null) {
-        if (typeof cursor !== "string" || cursor.length > 64) throw new Error("AUDIT_UNAVAILABLE");
-        const parts = cursor.split(":");
+        if (typeof cursor !== "string" || cursor.length > 67 || !cursor.startsWith(prefix)) {
+          throw new Error("AUDIT_UNAVAILABLE");
+        }
+        const parts = cursor.slice(prefix.length).split(":");
         const [stamp, source, action] = parts;
         if (parts.length !== 3 || !stamp || !/^[1-9][0-9]{0,15}$/.test(stamp) ||
-            !isKind(source) || !isUuidV4(action) || !Number.isSafeInteger(Number(stamp)) || Number(stamp) > now) {
+            !isKind(source) || (filter === "unknown" && source === "review") || !isUuidV4(action) ||
+            !Number.isSafeInteger(Number(stamp)) || Number(stamp) > now) {
           throw new Error("AUDIT_UNAVAILABLE");
         }
         time = Number(stamp); kind = source; id = action;
       }
       const rows = recent.all(guildId, new Date(now - DAY).toISOString(), guildId, now - 120000, now - DAY,
-        guildId, now - DAY, now, time, time, kind, kind, id).map(row => {
+        guildId, now - DAY, now, Number(filter === "unknown"), time, time, kind, kind, id).map(row => {
         if (!isKind(row.kind) || !isUuidV4(row.action_id) || typeof row.status !== "string" ||
             !(states[row.kind] as readonly string[]).includes(row.status) ||
             typeof row.changed_ms !== "number" || !Number.isSafeInteger(row.changed_ms) || row.changed_ms < 1 ||
@@ -64,7 +70,7 @@ export function actionAudit(db: DatabaseSync) {
       });
       const entries = rows.slice(0, 5), last = entries[4];
       return { entries, next_cursor: rows.length > 5 && last ?
-        [last.changed_ms, last.kind, last.action_id].join(":") : null };
+        prefix + [last.changed_ms, last.kind, last.action_id].join(":") : null };
     },
   };
 }

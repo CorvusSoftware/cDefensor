@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -59,7 +59,7 @@ function setup(t) {
       owner, now - 2 * DAY, new Date(now - 2 * DAY + 60000).toISOString());
   } finally { db.close(); }
   storage = openStorage(directory);
-  return { ids, storage: () => storage, restart() { storage.close(); storage = openStorage(directory); } };
+  return { ids, directory, storage: () => storage, restart() { storage.close(); storage = openStorage(directory); } };
 }
 function all(storage, g = guild, at = now) {
   let cursor = null;
@@ -123,7 +123,7 @@ test("malformed cursor and clocks fail closed", t => {
 
 test("owner audit is private, rechecks ownership, suppresses cancellation and raw errors", async t => {
   const s = setup(t);
-  async function run({ actor = owner, transfer = false, cancel = false, fail = false, cursor = null } = {}) {
+  async function run({ actor = owner, transfer = false, cancel = false, fail = false, cursor = null, filter = null } = {}) {
     const controller = new AbortController(), replies = [];
     let reads = 0;
     const interaction = { guildId: guild, inGuild: () => true, user: { id: actor }, locale: "fr",
@@ -133,11 +133,20 @@ test("owner audit is private, rechecks ownership, suppresses cancellation and ra
         if (fail) throw Error("synthetic private raw error");
         if (++reads === 2 && cancel) controller.abort();
         return { id: guild, owner_id: reads === 2 && transfer ? "99" : owner };
-      } } }, options: { getString: () => cursor },
+      } } }, options: { getString: name => ({ cursor, filter })[name] },
       deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
     await handleActionAudit(interaction, s.storage(), controller.signal, () => true);
     return replies;
   }
+  const filtered = await run({ filter: "unknown" });
+  assert.equal(filtered[0].flags, 64);
+  assert.match(filtered[1].content, /Résultats inconnus/);
+  assert.ok(filtered[1].content.includes(s.ids.unknown));
+  assert.ok(!filtered[1].content.includes(target));
+  assert.doesNotMatch(filtered[1].content, /failed|succeeded|released/);
+  assert.deepEqual(filtered[1].allowedMentions, { parse: [] });
+  const empty = await run({ filter: "unknown", cursor: "u:" + (now - 2 * DAY) + ":timeout:" + s.ids.unknown });
+  assert.match(empty[1].content, /Aucun résultat inconnu sur cette page/);
   const replies = await run();
   assert.equal(replies[0].flags, 64);
   assert.match(replies[1].content, /Curseur suivant/);
@@ -145,9 +154,54 @@ test("owner audit is private, rechecks ownership, suppresses cancellation and ra
   assert.ok(replies[1].content.length < 2000);
   assert.ok(!replies[1].content.includes(target));
   assert.deepEqual(replies[1].allowedMentions, { parse: [] });
-  for (const options of [{ actor: "11" }, { transfer: true }, { fail: true }, { cursor: "invalid" }]) {
+  for (const options of [{ filter: "invalid" }, { filter: "unknown", transfer: true }, { actor: "11" }, { transfer: true }, { fail: true }, { cursor: "invalid" }]) {
     const denied = await run(options);
     assert.equal(denied[1].content, "Audit indisponible ou refusé.");
   }
   assert.equal((await run({ cancel: true })).length, 1);
+});
+
+test("unknown outcomes paginate separately across journals and disappear after reconciliation", t => {
+  const s = setup(t);
+  const db = new DatabaseSync(join(s.directory, "cdefensor.sqlite"));
+  const ids = [], time = now - 2 * DAY;
+  try {
+    const insert = db.prepare(`
+      INSERT INTO quarantine_actions (action_id, guild_id, channel_id, member_id, joined_at, policy_revision,
+        planned_allow, planned_deny, applied_by, created_ms, release_by, release_ms, updated_by, updated_ms, status)
+      VALUES (?, ?, ?, ?, ?, 1, '0', '2048', ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (let i = 0; i < 8; i++) {
+      const id = randomUUID(), release = i % 2 === 1;
+      const status = i === 6 ? "applied" : release ? "release_unknown" : "apply_unknown";
+      insert.run(id, i === 7 ? other : guild, String(300 + i), target, new Date(time - 1000).toISOString(),
+        owner, time - 100, release ? owner : null, release ? time : null, owner, time, status);
+      if (i < 6) ids.push(id);
+    }
+  } finally { db.close(); }
+  s.restart();
+  const storage = s.storage();
+  const page = cursor => storage.listActionAudit(guild, cursor, now, "unknown");
+  const first = page(null);
+  assert.equal(first.entries.length, 5);
+  assert.match(first.next_cursor, /^u:/);
+  const second = page(first.next_cursor);
+  assert.equal(second.next_cursor, null);
+  const entries = [...first.entries, ...second.entries];
+  assert.deepEqual(entries.map(row => row.action_id), [...ids.sort(), s.ids.unknown]);
+  assert.deepEqual(new Set(entries.map(row => row.status)), new Set(["apply_unknown", "release_unknown", "unknown"]));
+  assert.throws(() => page(storage.listActionAudit(guild, null, now).next_cursor), /AUDIT_UNAVAILABLE/);
+  assert.throws(() => storage.listActionAudit(guild, first.next_cursor, now), /AUDIT_UNAVAILABLE/);
+  storage.finishQuarantineAction(guild, ids[0], owner, "reconciled", now);
+  assert.deepEqual(page(null).entries.map(row => row.action_id), ids.slice(1));
+  assert.deepEqual(page(first.next_cursor).entries, second.entries);
+});
+
+test("audit command offers an optional unknown filter with localized labels", () => {
+  const definition = JSON.parse(readFileSync(new URL("../../apps/gateway/src/commands/cdefensor-audit.json", import.meta.url)));
+  const filter = definition.options.find(option => option.name === "filter");
+  assert.equal(filter.type, 3);
+  assert.ok(!filter.required);
+  assert.equal(filter.choices[0].value, "unknown");
+  for (const locale of ["fr", "de"]) assert.ok(filter.choices[0].name_localizations[locale]);
 });
