@@ -5,6 +5,7 @@ import { handleExemptions } from "../commands/exemptions.js";
 import { handlePolicy } from "../commands/policy.js";
 import { handleIncidents } from "../commands/incidents.js";
 import { handleManualTimeout } from "../commands/manual-timeout.js";
+import { handleQuarantinePreview } from "../commands/quarantine-preview.js";
 import { normalizeMemberJoined } from "./member-joined.js";
 import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
@@ -138,7 +139,7 @@ export async function runGateway(
   }
   function interactionCreated(interaction: Interaction): void {
     if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
-        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout"].includes(interaction.commandName) || !interaction.guildId) return;
+        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview"].includes(interaction.commandName) || !interaction.guildId) return;
     const guildId = interaction.guildId;
     const current = () => !stopping && health === "READY" && client.isReady() &&
       client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
@@ -152,7 +153,9 @@ export async function runGateway(
           handlePolicy(interaction, storage, controller.signal, current) :
           interaction.commandName === "cdefensor-incidents" ?
             handleIncidents(interaction, storage, controller.signal, current) :
-            handleManualTimeout(interaction, storage, config.manualTimeoutGuild, controller.signal, current);
+            interaction.commandName === "cdefensor-timeout" ?
+              handleManualTimeout(interaction, storage, config.manualTimeoutGuild, controller.signal, current) :
+              handleQuarantinePreview(interaction, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })
       .finally(() => { accessTask = undefined; accessAbort = undefined; });
