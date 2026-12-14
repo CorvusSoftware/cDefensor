@@ -56,6 +56,8 @@ jobs:
         run: npm ci --prefix apps/gateway --ignore-scripts
       - name: Compile TypeScript
         run: npm run build --prefix apps/gateway
+      - name: Exercise SQLite storage
+        run: node --test tests/integration/storage.test.mjs
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Check Rust formatting
