@@ -76,6 +76,16 @@
       },
       "min_length": 36,
       "max_length": 36
+    },
+    {
+      "type": 3,
+      "name": "cursor",
+      "description": "Optional cursor for the next incident list page",
+      "description_localizations": {
+        "fr": "Curseur facultatif pour la page suivante des incidents",
+        "de": "Optionaler Cursor für die nächste Vorfallseite"
+      },
+      "max_length": 80
     }
   ]
 }
