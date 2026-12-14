@@ -3,6 +3,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { isSnowflake, isUuidV4 } from "../identifiers.js";
 
 const DAY = 86400000;
+function isSeverity(value: unknown): value is "other" | "elevated" | "critical" {
+  return value === "other" || value === "elevated" || value === "critical";
+}
 function validMask(value: unknown): value is string { return value === "0" || isSnowflake(value); }
 function cutoff(now: number): number {
   if (!Number.isSafeInteger(now) || now < DAY || now > 8640000000000000) throw new Error("ROLE_OBSERVATION_UNAVAILABLE");
@@ -12,11 +15,12 @@ function decode(row: Record<string, unknown> | undefined) {
   if (!row || !isUuidV4(row.observation_id) || !isSnowflake(row.role_id) ||
       typeof row.observed_ms !== "number" || !Number.isSafeInteger(row.observed_ms) ||
       typeof row.policy_revision !== "number" || !Number.isSafeInteger(row.policy_revision) || row.policy_revision < 1 ||
-      !validMask(row.before_mask) || !validMask(row.after_mask) || row.before_mask === row.after_mask) {
+      !validMask(row.before_mask) || !validMask(row.after_mask) || row.before_mask === row.after_mask ||
+      (row.severity !== "unclassified" && !isSeverity(row.severity))) {
     throw new Error("ROLE_OBSERVATION_UNAVAILABLE");
   }
   return { observation_id: row.observation_id, role_id: row.role_id, observed_ms: row.observed_ms,
-    policy_revision: row.policy_revision, before_mask: row.before_mask, after_mask: row.after_mask };
+    policy_revision: row.policy_revision, before_mask: row.before_mask, after_mask: row.after_mask, severity: row.severity };
 }
 
 export function roleObservations(db: DatabaseSync,
@@ -24,8 +28,8 @@ export function roleObservations(db: DatabaseSync,
   const prune = db.prepare("DELETE FROM role_permission_observations WHERE observed_ms <= ?");
   const insert = db.prepare(`
     INSERT INTO role_permission_observations
-      (observation_id, guild_id, role_id, observed_ms, policy_revision, before_mask, after_mask)
-    SELECT ?, ?, ?, ?, ?, ?, ?
+      (observation_id, guild_id, role_id, observed_ms, policy_revision, before_mask, after_mask, severity)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?
     WHERE (SELECT count(*) FROM role_permission_observations WHERE guild_id = ?) < 128
       AND (SELECT count(*) FROM role_permission_observations) < 4096
     ON CONFLICT(guild_id, role_id, observed_ms, before_mask, after_mask) DO NOTHING
@@ -33,6 +37,13 @@ export function roleObservations(db: DatabaseSync,
   const list = db.prepare(`
     SELECT * FROM role_permission_observations WHERE guild_id = ? AND role_id = ?
       AND observed_ms > ? AND observed_ms <= ? ORDER BY observed_ms DESC, observation_id DESC LIMIT 5
+  `);
+  const priority = db.prepare(`
+    SELECT * FROM role_permission_observations WHERE guild_id = ?
+      AND observed_ms > ? AND observed_ms <= ? AND severity IN ('critical', 'elevated')
+      AND (CASE severity WHEN 'critical' THEN 0 ELSE 1 END > ?
+        OR (CASE severity WHEN 'critical' THEN 0 ELSE 1 END = ? AND (observed_ms, observation_id) < (?, ?)))
+    ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, observed_ms DESC, observation_id DESC LIMIT 6
   `);
   const read = db.prepare(`
     SELECT * FROM role_permission_observations WHERE guild_id = ? AND observation_id = ?
@@ -104,19 +115,41 @@ export function roleObservations(db: DatabaseSync,
         source.observed_ms - 60000, source.observed_ms + 60000) !== undefined;
       return { ...source, repeated };
     },
-    recordRolePermissionChange(guildId: string, roleId: string, before: string, after: string, now = Date.now()) {
+    recordRolePermissionChange(guildId: string, roleId: string, before: string, after: string,
+      classify: (before: string, after: string) => string, now = Date.now()) {
       cutoff(now);
       if (!isSnowflake(guildId) || !isSnowflake(roleId) || !validMask(before) || !validMask(after)) {
         throw new Error("INVALID_ROLE_OBSERVATION");
       }
       const policy = getPolicy(guildId);
       if (policy.raid_mode !== "observe" || before === after) return false;
+      const severity = classify(before, after);
+      if (!isSeverity(severity)) throw new Error("INVALID_GUARD_RESPONSE");
+      if (getPolicy(guildId).policy_revision !== policy.policy_revision) throw new Error("POLICY_REVISION_CONFLICT");
       // A full bounded observation journal is not a reason to perform a moderation action.
-      return insert.run(randomUUID(), guildId, roleId, now, policy.policy_revision, before, after, guildId).changes === 1;
+      return insert.run(randomUUID(), guildId, roleId, now, policy.policy_revision, before, after, severity, guildId).changes === 1;
     },
     listRoleObservations(guildId: string, roleId: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isSnowflake(roleId)) throw new Error("INVALID_ROLE_OBSERVATION");
       return list.all(guildId, roleId, cutoff(now), now).map(decode);
+    },
+    listPriorityRoleObservations(guildId: string, cursor: string | null, now = Date.now()) {
+      if (!isSnowflake(guildId)) throw new Error("INVALID_ROLE_OBSERVATION");
+      const earliest = cutoff(now);
+      let rank = -1, time = now, id = "";
+      if (cursor !== null) {
+        if (typeof cursor !== "string" || cursor.length > 64) throw new Error("INVALID_ROLE_OBSERVATION");
+        const parts = cursor.split("|");
+        const [rawRank, rawTime, rawId] = parts;
+        if (parts.length !== 3 || (rawRank !== "0" && rawRank !== "1") ||
+            !rawTime || !/^[1-9][0-9]{0,15}$/.test(rawTime) || !Number.isSafeInteger(Number(rawTime)) ||
+            Number(rawTime) > now || !isUuidV4(rawId)) throw new Error("INVALID_ROLE_OBSERVATION");
+        rank = Number(rawRank); time = Number(rawTime); id = rawId;
+      }
+      const rows = priority.all(guildId, earliest, now, rank, rank, time, id).map(decode);
+      const entries = rows.slice(0, 5), last = entries[4];
+      return { entries, next_cursor: rows.length > 5 && last ?
+        [last.severity === "critical" ? 0 : 1, last.observed_ms, last.observation_id].join("|") : null };
     },
     getRoleObservation(guildId: string, id: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isUuidV4(id)) throw new Error("INVALID_ROLE_OBSERVATION");

@@ -6,9 +6,9 @@ import { isGuildOwner } from "../permissions/access.js";
 import { inspectRoleUpdate, inspectMemberRoleUpdate } from "../audit/attribution.js";
 
 const messages = {
-  en: { add: "Role added", remove: "Role removed", memberScope: "Observed single-role changes only; not a complete membership history.", denied: "Role audit unavailable or denied.", empty: "No retained observations.", matched: "Possible match; actor ID", self: "Own bot action; ignored.", uncertain: "Attribution uncertain.", too_early: "Audit window not closed.", not_applicable: "Not applicable.", scope: "Observed permission changes only; incomplete journal, no proof of attack or authority to sanction." },
-  fr: { add: "Rôle ajouté", remove: "Rôle retiré", memberScope: "Changements d’un seul rôle observés ; historique d’adhésion incomplet.", denied: "Audit des rôles indisponible ou refusé.", empty: "Aucune observation conservée.", matched: "Correspondance possible ; ID acteur", self: "Action du bot lui-même ; ignorée.", uncertain: "Attribution incertaine.", too_early: "Fenêtre d’audit non clôturée.", not_applicable: "Non applicable.", scope: "Changements de permissions observés uniquement ; journal incomplet, aucune preuve d’attaque ni autorisation de sanction." },
-  de: { add: "Rolle hinzugefügt", remove: "Rolle entfernt", memberScope: "Nur beobachtete Einzelrollenänderungen; unvollständiger Mitgliedschaftsverlauf.", denied: "Rollen-Audit nicht verfügbar oder verweigert.", empty: "Keine gespeicherten Beobachtungen.", matched: "Möglicher Treffer; Akteur-ID", self: "Eigene Bot-Aktion; ignoriert.", uncertain: "Zuordnung unsicher.", too_early: "Audit-Zeitfenster noch offen.", not_applicable: "Nicht anwendbar.", scope: "Nur beobachtete Rechteänderungen; unvollständiges Protokoll, kein Angriffsnachweis oder Sanktionsrecht." },
+  en: { critical: "Critical signal", elevated: "Elevated signal", other: "Other change", unclassified: "Unclassified", next: "Next cursor", triage: "Priority reflects selected newly granted role bits, not effective member permissions.", add: "Role added", remove: "Role removed", memberScope: "Observed single-role changes only; not a complete membership history.", denied: "Role audit unavailable or denied.", empty: "No retained observations.", matched: "Possible match; actor ID", self: "Own bot action; ignored.", uncertain: "Attribution uncertain.", too_early: "Audit window not closed.", not_applicable: "Not applicable.", scope: "Observed permission changes only; incomplete journal, no proof of attack or authority to sanction." },
+  fr: { critical: "Signal critique", elevated: "Signal élevé", other: "Autre changement", unclassified: "Non classé", next: "Curseur suivant", triage: "Priorité selon certains bits nouvellement accordés au rôle, pas les droits effectifs des membres.", add: "Rôle ajouté", remove: "Rôle retiré", memberScope: "Changements d’un seul rôle observés ; historique d’adhésion incomplet.", denied: "Audit des rôles indisponible ou refusé.", empty: "Aucune observation conservée.", matched: "Correspondance possible ; ID acteur", self: "Action du bot lui-même ; ignorée.", uncertain: "Attribution incertaine.", too_early: "Fenêtre d’audit non clôturée.", not_applicable: "Non applicable.", scope: "Changements de permissions observés uniquement ; journal incomplet, aucune preuve d’attaque ni autorisation de sanction." },
+  de: { critical: "Kritisches Signal", elevated: "Erhöhtes Signal", other: "Andere Änderung", unclassified: "Nicht klassifiziert", next: "Nächster Cursor", triage: "Priorität nach ausgewählten neu gewährten Rollenbits, nicht nach effektiven Mitgliedsrechten.", add: "Rolle hinzugefügt", remove: "Rolle entfernt", memberScope: "Nur beobachtete Einzelrollenänderungen; unvollständiger Mitgliedschaftsverlauf.", denied: "Rollen-Audit nicht verfügbar oder verweigert.", empty: "Keine gespeicherten Beobachtungen.", matched: "Möglicher Treffer; Akteur-ID", self: "Eigene Bot-Aktion; ignoriert.", uncertain: "Zuordnung unsicher.", too_early: "Audit-Zeitfenster noch offen.", not_applicable: "Nicht anwendbar.", scope: "Nur beobachtete Rechteänderungen; unvollständiges Protokoll, kein Angriffsnachweis oder Sanktionsrecht." },
 };
 
 export async function handleRoleAudit(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
@@ -20,14 +20,23 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
   let content = language.denied;
   try {
     const operation = interaction.options.getString("operation", true);
-    const id = interaction.options.getString("id", true);
+    const id = interaction.options.getString("id") ?? null;
+    const cursor = interaction.options.getString("cursor") ?? null;
+    if (operation === "priority" ? id !== null : cursor !== null) throw new Error("ROLE_AUDIT_DENIED");
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
     const actor = interaction.user.id, rest = interaction.client.rest;
     if (!await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
-    if (operation === "list" && isSnowflake(id)) {
+    if (operation === "priority" && id === null) {
+      const page = storage.listPriorityRoleObservations(guildId, cursor);
+      content = (page.entries.length ? page.entries.map(row => [
+        row.observation_id, row.role_id, language[row.severity], new Date(row.observed_ms).toISOString(),
+        row.before_mask + " -> " + row.after_mask,
+      ].join(" | ")).join("\n") : language.empty) +
+        (page.next_cursor ? "\n" + language.next + ": " + page.next_cursor : "");
+    } else if (operation === "list" && isSnowflake(id)) {
       const rows = storage.listRoleObservations(guildId, id);
       content = rows.length ? rows.map(row => [row.observation_id, new Date(row.observed_ms).toISOString(),
-        row.before_mask + " -> " + row.after_mask, "rev " + row.policy_revision].join(" | ")).join("\n") : language.empty;
+        row.before_mask + " -> " + row.after_mask, language[row.severity], "rev " + row.policy_revision].join(" | ")).join("\n") : language.empty;
     } else if (operation === "list-member" && isSnowflake(id)) {
       const rows = storage.listMemberRoleObservations(guildId, id);
       content = rows.length ? rows.map(row => [row.observation_id, new Date(row.observed_ms).toISOString(),
@@ -51,10 +60,11 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
       if (JSON.stringify(fresh) !== JSON.stringify(source)) throw new Error("ROLE_AUDIT_CONTEXT_CHANGED");
       content = attribution.status === "matched" ? language.matched + ": " + attribution.actor_id : language[attribution.status];
     } else throw new Error("ROLE_AUDIT_DENIED");
-    if ((operation === "list" || operation === "list-member") && !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
+    if ((operation === "list" || operation === "list-member" || operation === "priority") && !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
     bounded.throwIfAborted();
     if (!current()) return;
     content += "\n" + (operation.endsWith("-member") ? language.memberScope + " " : "") + language.scope;
+    if (operation === "priority" || operation === "list") content += "\n" + language.triage;
   } catch { content = language.denied; }
   if (!signal.aborted && current()) await interaction.editReply({ content, allowedMentions: { parse: [] } });
 }

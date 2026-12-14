@@ -150,7 +150,8 @@ export async function runGateway(
         !client.guilds.cache.get(guildId)?.available || !storage.hasGuild(guildId)) return;
     if (typeof previous.permissions.bitfield !== "bigint" || typeof next.permissions.bitfield !== "bigint") return;
     try {
-      storage.recordRolePermissionChange(guildId, next.id, previous.permissions.bitfield.toString(), next.permissions.bitfield.toString());
+      storage.recordRolePermissionChange(guildId, next.id, previous.permissions.bitfield.toString(), next.permissions.bitfield.toString(),
+        (before, after) => guard.classifyRolePermissionChange(before, after));
     } catch { setHealth("DEGRADED"); stop("ROLE_OBSERVATION_REJECTED"); }
   }
   function memberUpdated(previous: GuildMember | import("discord.js").PartialGuildMember, next: GuildMember): void {

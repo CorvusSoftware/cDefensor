@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 export interface Guard {
   validateMemberJoined(payload: string): string;
   proposeRaidReview(before: number, after: number, threshold: number): boolean;
+  classifyRolePermissionChange(before: string, after: string): string;
   classifyRaidReview(observed: number, threshold: number, windowSeconds: number): string;
 }
 
@@ -36,5 +37,6 @@ function isGuard(value: unknown): value is Guard {
   return typeof value === "object" && value !== null &&
     "validateMemberJoined" in value && typeof value.validateMemberJoined === "function" &&
     "proposeRaidReview" in value && typeof value.proposeRaidReview === "function" &&
-    "classifyRaidReview" in value && typeof value.classifyRaidReview === "function";
+    "classifyRaidReview" in value && typeof value.classifyRaidReview === "function" &&
+    "classifyRolePermissionChange" in value && typeof value.classifyRolePermissionChange === "function";
 }

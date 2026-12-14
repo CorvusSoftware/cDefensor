@@ -21,7 +21,8 @@ function setup(t) {
   let destroyCount = 0;
   const native = loadGuard();
   const events = [];
-  const guard = { classifyRaidReview: (...args) => native.classifyRaidReview(...args),
+  const guard = { classifyRolePermissionChange: (...args) => native.classifyRolePermissionChange(...args),
+    classifyRaidReview: (...args) => native.classifyRaidReview(...args),
     proposeRaidReview: (...args) => native.proposeRaidReview(...args), validateMemberJoined(payload) {
     const result = native.validateMemberJoined(payload);
     events.push(JSON.parse(result));
@@ -390,6 +391,7 @@ test("gateway records only observed in-guild role permission changes and removes
     assert.equal(rows.length, 1);
     assert.equal(rows[0].before_mask, "0");
     assert.equal(rows[0].after_mask, "8");
+    assert.equal(rows[0].severity, "critical");
   } finally { storage.close(); }
 });
 

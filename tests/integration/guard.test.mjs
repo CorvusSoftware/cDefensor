@@ -78,3 +78,19 @@ test("Rust classifies only bounded crossing evidence, not malicious intent", () 
     assert.throws(() => guard.classifyRaidReview(...args), { message: "INVALID_RAID_EVIDENCE" });
   }
 });
+
+test("Rust classifies newly granted role permission bits without numeric precision loss", () => {
+  for (const [before, after, severity] of [
+    ["0", "8", "critical"], ["8", "0", "other"], ["8", "24", "elevated"],
+    ["0", "2048", "other"], ["0", "9223372036854775808", "other"],
+    ["9223372036854775808", "9223372036854775816", "critical"],
+    ["18446744073709551615", "0", "other"], ["8", "72", "other"],
+  ]) assert.equal(guard.classifyRolePermissionChange(before, after), severity);
+  for (const bit of [1n, 2n, 4n, 5n, 13n, 28n, 29n, 40n]) {
+    assert.equal(guard.classifyRolePermissionChange("0", (1n << bit).toString()), "elevated");
+  }
+  for (const args of [["0", "0"], ["00", "8"], ["-1", "8"], ["0", "18446744073709551616"],
+    ["", "8"], ["0", "+8"], ["0", " 8"], ["0", "8.0"]]) {
+    assert.throws(() => guard.classifyRolePermissionChange(...args), { message: "INVALID_PERMISSION_EVIDENCE" });
+  }
+});

@@ -55,20 +55,38 @@
             "fr": "Examiner le changement du membre",
             "de": "Mitgliedsrollenänderung prüfen"
           }
+        },
+        {
+          "name": "Priority queue",
+          "value": "priority",
+          "name_localizations": {
+            "fr": "File prioritaire",
+            "de": "Prioritätsliste"
+          }
         }
       ]
     },
     {
       "type": 3,
       "name": "id",
-      "description": "Role or member ID for list, observation UUID for inspect",
+      "description": "Role/member ID or observation UUID; omit for priority",
       "description_localizations": {
-        "fr": "ID du rôle ou membre pour lister, UUID d'observation pour examiner",
-        "de": "Rollen- oder Mitglieds-ID für Liste, Beobachtungs-UUID zum Prüfen"
+        "fr": "ID du rôle/membre ou UUID d'observation ; omettre pour priority",
+        "de": "Rollen-/Mitglieds-ID oder Beobachtungs-UUID; bei priority weglassen"
       },
-      "required": true,
+      "required": false,
       "min_length": 1,
       "max_length": 36
+    },
+    {
+      "type": 3,
+      "name": "cursor",
+      "description": "Optional cursor for the priority queue",
+      "description_localizations": {
+        "fr": "Curseur facultatif de la file prioritaire",
+        "de": "Optionaler Cursor der Prioritätsliste"
+      },
+      "max_length": 64
     }
   ]
 }
