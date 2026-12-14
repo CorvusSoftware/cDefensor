@@ -24,7 +24,8 @@ async function writeAndVerify(rest: REST, storage: Storage, row: QuarantineActio
   try {
     const raw = await rest.get(Routes.channel(row.channel_id), { signal });
     signal.throwIfAborted();
-    if (!sameOverwrite(previewSendRestriction(raw, row.guild_id, row.channel_id, row.member_id).before, desired)) return row;
+    if (typeof raw !== "object" || raw === null || !("parent_id" in raw) || raw.parent_id !== null ||
+        !sameOverwrite(previewSendRestriction(raw, row.guild_id, row.channel_id, row.member_id).before, desired)) return row;
   } catch { return row; }
   return storage.finishQuarantineAction(row.guild_id, row.action_id, actor, applying ? "applied" : "released");
 }
@@ -39,9 +40,10 @@ export async function applyQuarantine(rest: REST, storage: Storage, guildId: str
   }
   const live = await inspectQuarantinePreview(rest, guildId, saved.channel_id, saved.member_id, actor, bot, signal,
     (roles, admin, canEdit) => {
-      if (admin || !canEdit || storage.hasExemption(guildId, "member", saved.member_id) ||
+      if (admin || !canEdit || storage.hasExemption(guildId, "channel", saved.channel_id) ||
+          storage.hasExemption(guildId, "member", saved.member_id) ||
           roles.some(role => storage.hasExemption(guildId, "role", role))) throw new Error("QUARANTINE_DENIED");
-    });
+    }, true);
   signal.throwIfAborted();
   if (!current() || !live.rootChannel || live.joinedAt !== saved.joined_at ||
       !live.targetCanSend || live.targetCanSendAfter || !sameOverwrite(live.before, saved.before)) {
@@ -54,7 +56,7 @@ export async function applyQuarantine(rest: REST, storage: Storage, guildId: str
 export async function reviewQuarantine(rest: REST, storage: Storage, row: QuarantineAction, actor: string,
   bot: string, release: boolean, verified: boolean, signal: AbortSignal, current: () => boolean) {
   if (!["apply_unknown", "applied", "release_unknown"].includes(row.status)) return { row, observation: null };
-  const live = await inspectQuarantinePreview(rest, row.guild_id, row.channel_id, row.member_id, actor, bot, signal);
+  const live = await inspectQuarantinePreview(rest, row.guild_id, row.channel_id, row.member_id, actor, bot, signal, undefined, true);
   signal.throwIfAborted();
   if (!current() || !live.rootChannel || live.joinedAt !== row.joined_at) throw new Error("QUARANTINE_CONTEXT_CHANGED");
   if (sameOverwrite(live.before, row.before)) {

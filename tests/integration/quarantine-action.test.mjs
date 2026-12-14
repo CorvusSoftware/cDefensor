@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -21,16 +22,21 @@ function setup(t, before = null) {
     permission_overwrites: before === null ? [] : [{ id: member, type: 1, ...before }] };
   const target = { user: { id: member }, roles: [], joined_at: joined };
   const writes = [];
-  let loss = false;
+  let loss = false, channelHook;
+  let roles = [{ id: guild, position: 0, permissions: "3072" }, { id: "100", position: 3, permissions: "268435456" }];
   const rest = {
     async get(path, { signal }) {
       signal.throwIfAborted();
       if (path === "/guilds/" + guild) return { id: guild, owner_id: owner };
-      if (path.endsWith("/roles")) return [{ id: guild, position: 0, permissions: "3072" }, { id: "100", position: 3, permissions: "268435456" }];
+      if (path.endsWith("/roles")) return structuredClone(roles);
       if (path.endsWith("/" + owner)) return { user: { id: owner }, roles: [] };
       if (path.endsWith("/" + bot)) return { user: { id: bot }, roles: ["100"] };
       if (path.endsWith("/" + member)) return { ...target };
-      if (path === "/channels/" + channel) return structuredClone(raw);
+      if (path === "/channels/" + channel) {
+        const result = structuredClone(raw);
+        channelHook?.();
+        return result;
+      }
       throw new Error("unexpected route");
     },
     async put(path, { body }) {
@@ -58,7 +64,9 @@ function setup(t, before = null) {
     await handleQuarantineAction(interaction, storage, options.disabled ? undefined : guild, new AbortController().signal, () => true);
     return replies[0];
   }
-  return { raw, target, writes, plan, run, storage: () => storage,
+  return { directory, raw, target, writes, plan, run, storage: () => storage,
+    close: () => storage.close(), onChannel: (hook) => { channelHook = hook; },
+    setRoles: (value) => { roles = value; },
     action: () => storage.getQuarantineAction(guild, plan.plan_id), lose: () => { loss = true; },
     restart() { storage.close(); storage = openStorage(directory); } };
 }
@@ -189,3 +197,122 @@ test("v8 migration keeps existing plans non-executable and preserves policy", t 
     assert.deepEqual(storage.listQuarantineActions(guild), []);
   } finally { storage.close(); }
 });
+
+test("rechecks membership and role changes between channel reads before mutation", async t => {
+  const s = setup(t);
+  const joined = s.target.joined_at;
+  s.onChannel(() => { s.target.joined_at = new Date(Date.parse(joined) + 1).toISOString(); });
+  await s.run("apply");
+  assert.equal(s.action(), null);
+  s.target.joined_at = joined;
+  s.onChannel(() => s.setRoles([{ id: guild, position: 0, permissions: "3072" }, { id: "100", position: 3, permissions: "0" }]));
+  await s.run("apply");
+  assert.equal(s.action(), null);
+  assert.deepEqual(s.writes, []);
+});
+
+test("channel exemption blocks sanction but never blocks a confirmed corrective release", async t => {
+  const s = setup(t);
+  s.storage().setExemption(guild, "channel", channel, true);
+  await s.run("apply");
+  assert.equal(s.action(), null);
+  s.storage().setExemption(guild, "channel", channel, false);
+  await s.run("apply");
+  assert.equal(s.action().status, "applied");
+  s.storage().setExemption(guild, "channel", channel, true);
+  s.storage().setExemption(guild, "member", member, true);
+  await s.run("release");
+  assert.equal(s.action().status, "released");
+  assert.equal(s.writes.length, 2);
+});
+
+test("owner status exposes persisted actors and transition dates without raw API data", async t => {
+  const s = setup(t);
+  await s.run("apply");
+  await s.run("release");
+  const row = s.action();
+  s.restart();
+  assert.equal(row.applied_by, owner);
+  assert.equal(row.release_by, owner);
+  assert.equal(row.updated_by, owner);
+  assert.ok(row.created_ms <= row.release_ms && row.release_ms <= row.updated_ms);
+  const status = await s.run("status", { disabled: true });
+  assert.match(status, /Apply intent: 10/);
+  assert.match(status, /Release intent: 10/);
+  assert.match(status, /Last recorded transition: 10/);
+  assert.ok(status.includes(new Date(row.updated_ms).toISOString()));
+  assert.doesNotMatch(await s.run("status", { actor: "11" }), /Apply intent/);
+});
+
+const childSource = `
+  import assert from "node:assert/strict";
+  import { readFileSync, writeFileSync } from "node:fs";
+  const [storageUrl, executorUrl, directory, id, operation, moment, marker] = process.argv.slice(1);
+  const { openStorage } = await import(storageUrl);
+  const { applyQuarantine, reviewQuarantine } = await import(executorUrl);
+  const storage = openStorage(directory);
+  const guild = "9007199254740993", channel = "9007199254740994", member = "42", owner = "10", bot = "13";
+  const row = operation === "apply" ? storage.getQuarantinePlan(guild, id) : storage.getQuarantineAction(guild, id);
+  const raw = JSON.parse(readFileSync(marker, "utf8"));
+  const signal = new AbortController().signal;
+  function crash(path, desired) {
+    assert.equal(path, "/channels/" + channel + "/permissions/" + member);
+    assert.equal(storage.getQuarantineAction(guild, id).status, operation === "apply" ? "apply_unknown" : "release_unknown");
+    if (moment === "after") {
+      raw.permission_overwrites = desired === null ? [] : [{ id: member, ...desired }];
+      writeFileSync(marker, JSON.stringify(raw));
+    }
+    process.kill(process.pid, "SIGKILL");
+  }
+  const rest = {
+    async get(path, { signal }) {
+      signal.throwIfAborted();
+      if (path === "/guilds/" + guild) return { id: guild, owner_id: owner };
+      if (path.endsWith("/roles")) return [{ id: guild, position: 0, permissions: "3072" }, { id: "100", position: 3, permissions: "268435456" }];
+      if (path.endsWith("/" + owner)) return { user: { id: owner }, roles: [] };
+      if (path.endsWith("/" + bot)) return { user: { id: bot }, roles: ["100"] };
+      if (path.endsWith("/" + member)) return { user: { id: member }, roles: [], joined_at: row.joined_at };
+      if (path === "/channels/" + channel) return structuredClone(raw);
+      throw Error("unexpected route");
+    },
+    async put(path, { body }) { crash(path, body); },
+    async delete(path) { crash(path, null); },
+  };
+  if (operation === "apply") await applyQuarantine(rest, storage, guild, id, owner, bot, signal, () => true);
+  else await reviewQuarantine(rest, storage, row, owner, bot, true, true, signal, () => true);
+  throw Error("expected SIGKILL");
+`;
+
+for (const operation of ["apply", "release"]) {
+  for (const moment of ["before", "after"]) {
+    test("SIGKILL " + moment + " simulated " + operation + " leaves durable unknown and no replay", async t => {
+      const s = setup(t);
+      if (operation === "release") await s.run("apply");
+      const marker = join(s.directory, "simulated-channel.json");
+      writeFileSync(marker, JSON.stringify(s.raw));
+      s.close();
+      const child = spawnSync(process.execPath, [...process.execArgv, "--input-type=module", "-e", childSource,
+        new URL("../../apps/gateway/dist/persistence/storage.js", import.meta.url).href,
+        new URL("../../apps/gateway/dist/enforcement/quarantine-action.js", import.meta.url).href,
+        s.directory, s.plan.plan_id, operation, moment, marker], { encoding: "utf8", timeout: 10000 });
+      assert.equal(child.signal, "SIGKILL", child.stderr);
+      s.restart();
+      const unknown = s.action();
+      assert.equal(unknown.status, operation === "apply" ? "apply_unknown" : "release_unknown");
+      const simulated = JSON.parse(readFileSync(marker, "utf8"));
+      const restricted = (operation === "apply" && moment === "after") || (operation === "release" && moment === "before");
+      assert.deepEqual(simulated.permission_overwrites, restricted ? [{ id: member, type: 1, allow: "0", deny: "2048" }] : []);
+      s.raw.permission_overwrites = simulated.permission_overwrites;
+      const writes = s.writes.length;
+      await s.run("apply");
+      await s.run("release");
+      await s.run("reconcile", { verified: true });
+      assert.equal(s.action().status, unknown.status);
+      const settled = unknown.updated_ms + 60001;
+      t.mock.method(Date, "now", () => settled);
+      await s.run("reconcile", { verified: true });
+      assert.equal(s.action().status, restricted ? unknown.status : "reconciled");
+      assert.equal(s.writes.length, writes);
+    });
+  }
+}

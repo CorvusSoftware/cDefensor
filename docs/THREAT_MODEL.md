@@ -49,3 +49,7 @@ Limites : Gitleaks couvre le contenu du commit testé, pas tout l'historique Git
 ## Reprise des mutations de timeout (M03)
 
 Le journal d'action conserve unknown avant la requête et indépendamment de la rétention de l'incident. La liste propriétaire bornée rend récupérable un UUID perdu lors d'un crash ou d'un échec de réponse. Les tests de processus tué avant/après un effet simulé et de réconciliation sans écriture visent le risque de double mutation. Ils ne valident pas la durabilité du matériel ni le comportement réseau Discord réel. Le PATCH initial n'est pas conditionnel ; un changement admin entre lecture et effet reste un risque résiduel. Ne pas activer sans validation sur environnement autorisé.
+
+## Reprise des restrictions de salon (M03)
+
+Les intentions d'application et de libération sont persistées avant leur mutation, sans rejeu automatique. La relecture des adhésions et rôles réduit la fenêtre de concurrence ; le contrôle des exemptions avant sanction ne bloque pas une libération corrective. Quatre scénarios de processus tué avant/après effet simulé vérifient la reprise sur SQLite et l'absence de nouvelle mutation. Le journal des acteurs et dates est accessible uniquement au propriétaire et ne prouve pas l'attribution d'une modification administrative concurrente. Le risque de course sans CAS, d'effet réseau tardif et de panne matérielle reste ouvert. Aucune activation réelle sans validation autorisée et procédure de récupération manuelle.
