@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -31,7 +31,7 @@ test("migration persists distinct guild IDs and reopens without data loss", (t) 
   } finally { storage.close(); }
   const db = new DatabaseSync(databasePath(directory));
   try {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 15);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 16);
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
     assert.equal(db.prepare("SELECT count(*) AS count FROM guilds").get().count, 3);
   } finally { db.close(); }
@@ -59,9 +59,9 @@ test("startup refuses unknown schemas and cannot migrate a busy database", (t) =
     db.exec("CREATE TABLE sqliteXunrelated (id INTEGER)");
     assert.throws(() => openStorage(directory), { message: "UNRECOGNIZED_DATABASE" });
     assert.equal(db.prepare("PRAGMA user_version").get().user_version, 0);
-    db.exec("DROP TABLE sqliteXunrelated; PRAGMA user_version = 16");
+    db.exec("DROP TABLE sqliteXunrelated; PRAGMA user_version = 17");
     assert.throws(() => openStorage(directory), { message: "UNSUPPORTED_SCHEMA_VERSION" });
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 16);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 17);
     db.exec("PRAGMA user_version = 0");
   } finally { db.close(); }
   openStorage(directory).close();
@@ -86,4 +86,29 @@ test("storage check validates directory and fails closed on corrupt files", (t) 
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /STORAGE_UNAVAILABLE/);
+});
+
+test("migration 016 preserves legacy member role evidence without inventing permission masks", t => {
+  const directory = temporary(t), guild = "42", member = "43", role = "44";
+  const observed = Date.now() - 1000, id = "00000000-0000-4000-8000-000000000001";
+  const migrationDir = fileURLToPath(new URL("../../database/migrations/", import.meta.url));
+  const db = new DatabaseSync(databasePath(directory));
+  try {
+    for (const name of readdirSync(migrationDir).filter(name => /^0(?:0[1-9]|1[0-5])_.*\.sql$/.test(name)).sort()) {
+      db.exec(readFileSync(join(migrationDir, name), "utf8"));
+    }
+    db.prepare("INSERT INTO guilds (guild_id) VALUES (?)").run(guild);
+    db.prepare(`INSERT INTO member_role_observations
+      (observation_id, guild_id, member_id, role_id, joined_ms, observed_ms, policy_revision, direction)
+      VALUES (?, ?, ?, ?, ?, ?, 1, 'add')`).run(id, guild, member, role, observed - 1000, observed);
+    db.exec("PRAGMA user_version = 15");
+  } finally { db.close(); }
+  const storage = openStorage(directory);
+  try {
+    const row = storage.getMemberRoleObservation(guild, id);
+    assert.equal(row.observation_id, id);
+    assert.equal(row.role_mask, null);
+    assert.equal(row.severity, "unclassified");
+    assert.equal(row.observed_ms, observed);
+  } finally { storage.close(); }
 });

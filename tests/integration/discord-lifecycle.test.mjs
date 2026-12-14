@@ -403,7 +403,7 @@ test("gateway observes single-role transitions only for the same nonpartial memb
   const done = s.run(), guild = readyGuild(s);
   function snapshot(ids, patch = {}) {
     return { id: "42", guild, partial: false, joinedTimestamp: Date.now() - 10000,
-      roles: { cache: new Map([guildId, ...ids].map(id => [id, { id }])) }, ...patch };
+      roles: { cache: new Map([guildId, ...ids].map(id => [id, { id, guild, permissions: { bitfield: id === "43" ? 8n : 0n } }])) }, ...patch };
   }
   const joinedTimestamp = Date.now() - 10000;
   const before = snapshot([], { joinedTimestamp }), after = snapshot(["43"], { joinedTimestamp });
@@ -423,5 +423,10 @@ test("gateway observes single-role transitions only for the same nonpartial memb
     const rows = storage.listMemberRoleObservations(guildId, "42");
     assert.deepEqual(rows.map(x => x.direction).sort(), ["add", "remove"]);
     assert.ok(rows.every(x => x.role_id === "43" && x.joined_ms === joinedTimestamp));
+    const grant = rows.find(x => x.direction === "add"), removal = rows.find(x => x.direction === "remove");
+    assert.equal(grant.role_mask, "8");
+    assert.equal(grant.severity, "critical");
+    assert.equal(removal.role_mask, null);
+    assert.equal(removal.severity, "unclassified");
   } finally { storage.close(); }
 });
