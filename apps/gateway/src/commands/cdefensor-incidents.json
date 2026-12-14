@@ -55,16 +55,24 @@
             "fr": "Annuler",
             "de": "Abbrechen"
           }
+        },
+        {
+          "name": "Audit",
+          "value": "audit",
+          "name_localizations": {
+            "fr": "Audit",
+            "de": "Audit"
+          }
         }
       ]
     },
     {
       "type": 3,
       "name": "id",
-      "description": "Incident UUID for prepare; action UUID for confirm or cancel",
+      "description": "Incident UUID for prepare/audit; action UUID for confirm/cancel",
       "description_localizations": {
-        "fr": "UUID d'incident pour préparer ; UUID d'action pour confirmer ou annuler",
-        "de": "Vorfall-UUID zum Vorbereiten; Aktions-UUID zum Bestätigen oder Abbrechen"
+        "fr": "UUID d'incident pour préparer/auditer ; UUID d'action pour confirmer/annuler",
+        "de": "Vorfall-UUID für Vorbereitung/Audit; Aktions-UUID für Bestätigung/Abbruch"
       },
       "min_length": 36,
       "max_length": 36
