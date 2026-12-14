@@ -38,7 +38,7 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
       if (JSON.stringify(fresh) !== JSON.stringify(source)) throw new Error("ROLE_AUDIT_CONTEXT_CHANGED");
       content = attribution.status === "matched" ? language.matched + ": " + attribution.actor_id : language[attribution.status];
     } else throw new Error("ROLE_AUDIT_DENIED");
-    if (!await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
+    if (operation === "list" && !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
     bounded.throwIfAborted();
     if (!current()) return;
     content += "\n" + language.scope;

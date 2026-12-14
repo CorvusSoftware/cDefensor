@@ -82,7 +82,7 @@ test("owner role command lists and inspects privately without retaining actor", 
   const s = setup(t);
   s.storage().recordRolePermissionChange(guild, role, "0", high, observed);
   const id = s.storage().listRoleObservations(guild, role, now)[0].observation_id;
-  async function run(operation, value, actor = owner, transfer = false) {
+  async function run(operation, value, actor = owner, transfer = false, change = false) {
     const replies = [];
     let reads = 0, audits = 0;
     const interaction = { guildId: guild, inGuild: () => true, user: { id: actor }, locale: "fr",
@@ -90,7 +90,9 @@ test("owner role command lists and inspects privately without retaining actor", 
         signal.throwIfAborted();
         if (path === "/guilds/" + guild) return { id: guild, owner_id: ++reads >= 2 && transfer ? "99" : owner };
         assert.equal(path, "/guilds/" + guild + "/audit-logs");
-        audits++; return { audit_log_entries: [entry()] };
+        audits++;
+        if (change) s.storage().recordRolePermissionChange(guild, role, "0", high, observed + 1);
+        return { audit_log_entries: [entry()] };
       } } }, options: { getString: name => ({ operation, id: value })[name] },
       deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
     await handleRoleAudit(interaction, s.storage(), new AbortController().signal, () => true);
@@ -102,5 +104,7 @@ test("owner role command lists and inspects privately without retaining actor", 
   assert.match((await run("inspect", id)).content, /ID acteur: 11/);
   assert.deepEqual(await run("inspect", id, "12"), { content: "Audit des rôles indisponible ou refusé.", audits: 0 });
   assert.match((await run("inspect", id, owner, true)).content, /refusé/);
+  assert.match((await run("inspect", id, owner, false, true)).content, /refusé/);
+  assert.deepEqual(await run("inspect", id), { content: "Attribution incertaine.\nChangements de permissions observés uniquement ; journal incomplet, aucune preuve d’attaque ni autorisation de sanction.", audits: 0 });
   assert.ok(!JSON.stringify(s.storage().getRoleObservation(guild, id, now)).includes("actor_id"));
 });

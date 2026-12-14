@@ -368,6 +368,9 @@ test("audit command respects guild scope and a bounded global read cadence", asy
 
 test("gateway records only observed in-guild role permission changes and removes listener on stop", async t => {
   const s = setup(t);
+  const seed = openStorage(s.dataDirectory);
+  try { seed.registerGuild(guildId); seed.setMemberPolicy(guildId, 1, "observe", 2, 60); }
+  finally { seed.close(); }
   const done = s.run();
   const guild = readyGuild(s);
   const oldRole = { id: "42", guild, permissions: { bitfield: 0n } };
