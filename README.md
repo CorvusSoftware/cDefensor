@@ -45,3 +45,13 @@ go build -mod=readonly -trimpath -o dist/recovery ./cmd/recovery
 cd ../..
 node --test tests/integration/recovery.test.mjs
 ```
+
+## Benchmark des frontières (M01)
+
+Après les builds Rust, Go et TypeScript ci-dessus :
+
+```sh
+node tests/benchmarks/boundaries.mjs
+```
+
+Mesure séquentielle synthétique : premier appel Guard (addon déjà chargé), 1000 échauffements et 10000 mesures Guard ; 3 échauffements et 50 mesures Go pour 2 puis 250 rôles, démarrage du processus inclus. La sortie JSON rapporte p50/p95/p99/max en millisecondes, taille des payloads et environnement. Le RSS est celui du Gateway uniquement, pas du processus Go. Les assertions bloquent une sortie incorrecte. Les temps ne sont pas des garanties de capacité ni un test concurrent ; aucun seuil de latence CI avant mesure de référence et définition des objectifs sur un environnement représentatif. Le timeout Recovery de 5 secondes reste une limite fonctionnelle testée.

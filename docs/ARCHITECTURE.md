@@ -1,6 +1,6 @@
 # Architecture cible de cDefensor
 
-Statut : cible de conception, aucun runtime initialisé. Les choix détaillés de transport, versions et bibliothèques sont validés à M01. Le produit est un bot de défense Discord, pas un outil d'attaque ni un bot communautaire.
+Statut : cible de conception, prototypes de frontière Rust N-API et Go local présents à M01, aucun runtime Discord. Le produit est un bot de défense Discord, pas un outil d'attaque ni un bot communautaire.
 
 ## Frontières et dépendances
 
@@ -28,7 +28,7 @@ Etat transitoire borné : fenêtres, caches et réservations courtes. Etat durab
 
 ## Menaces et limites
 
-Compte/admin compromis, flood, événement forgé ou obsolète, permissions manquantes, erreur d'attribution, entrée non fiable, cross-tenant, replay, perte de données, archive malveillante, fuite de secret, IA non fiable, dépendance compromise. Menaces et contrôles détaillés à M01, tests négatifs à chaque jalon. Les protections Discord sont best-effort après événement ; les rôles supérieurs au bot, quotas et ressources non restaurables limitent la réponse. Pas de collecte intrusive ni de contenu brut en logs par défaut.
+Compte/admin compromis, flood, événement forgé ou obsolète, permissions manquantes, erreur d'attribution, entrée non fiable, cross-tenant, replay, perte de données, archive malveillante, fuite de secret, IA non fiable, dépendance compromise. Voir [modèle de menace](THREAT_MODEL.md) pour les contrôles, preuves attendues et risques résiduels ; tests négatifs à chaque jalon. Les protections Discord sont best-effort après événement ; les rôles supérieurs au bot, quotas et ressources non restaurables limitent la réponse. Pas de collecte intrusive ni de contenu brut en logs par défaut.
 
 ## Décisions et changements
 
