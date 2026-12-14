@@ -10,12 +10,17 @@ CREATE TABLE manual_timeouts (
     previous_until TEXT,
     requested_until TEXT,
     status TEXT NOT NULL CHECK (status IN ('pending', 'failed', 'unknown', 'succeeded', 'reconciled')),
+    resolved_by TEXT,
+    resolved_ms INTEGER,
     outcome TEXT CHECK (outcome IN ('EXPIRED', 'REJECTED', 'MATCHED', 'UNCONFIRMED')),
-    CHECK ((status = 'pending' AND requested_until IS NULL AND outcome IS NULL)
-        OR (status = 'unknown' AND requested_until IS NOT NULL AND outcome IS NULL)
-        OR (status = 'succeeded' AND requested_until IS NOT NULL AND outcome = 'MATCHED')
-        OR (status = 'failed' AND outcome IN ('EXPIRED', 'REJECTED'))
-        OR (status = 'reconciled' AND requested_until IS NOT NULL AND outcome IN ('MATCHED', 'UNCONFIRMED')))
+    CHECK ((status = 'pending' AND requested_until IS NULL AND outcome IS NULL AND resolved_by IS NULL AND resolved_ms IS NULL)
+        OR (status = 'unknown' AND requested_until IS NOT NULL AND outcome IS NULL AND resolved_by IS NULL AND resolved_ms IS NULL)
+        OR (status = 'failed' AND outcome IS NOT NULL AND outcome = 'EXPIRED' AND requested_until IS NULL
+            AND resolved_by IS NULL AND resolved_ms IS NOT NULL AND resolved_ms >= created_ms)
+        OR (status IN ('succeeded', 'failed', 'reconciled') AND requested_until IS NOT NULL
+            AND resolved_by IS NOT NULL AND resolved_ms IS NOT NULL AND resolved_ms >= created_ms AND outcome IS NOT NULL
+            AND ((status = 'succeeded' AND outcome = 'MATCHED') OR (status = 'failed' AND outcome = 'REJECTED')
+                OR (status = 'reconciled' AND outcome IN ('MATCHED', 'UNCONFIRMED')))))
 ) STRICT;
 
 CREATE UNIQUE INDEX manual_timeout_unresolved_member

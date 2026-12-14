@@ -28,7 +28,7 @@ function setup(t) {
   const review = storage.prepareIncidentReview(guild, incident, owner);
   storage.resolveIncidentReview(guild, review.action_id, owner, "succeeded");
   const roles = [{ id: guild, position: 0, permissions: "0" }, { id: "100", position: 3, permissions: "1099511627776" }];
-  const raw = { user: { id: target, bot: false }, joined_at: joined, roles: [], communication_disabled_until: null };
+  const raw = { user: { id: target }, joined_at: joined, roles: [], communication_disabled_until: null };
   const writes = [], replies = [];
   let lose = false;
   const rest = {
@@ -91,6 +91,8 @@ test("prepared intent survives restart, one confirmed mutation and stable result
   assert.equal(s.action().action_id, row.action_id);
   await s.run("confirm", row.action_id);
   assert.equal(s.action().status, "succeeded");
+  assert.equal(s.action().resolved_by, owner);
+  assert.ok(s.action().resolved_ms >= s.action().created_ms);
   assert.equal(s.writes.length, 1);
   assert.equal(s.writes[0].communication_disabled_until, s.action().requested_until);
   await s.run("confirm", row.action_id);
@@ -110,6 +112,7 @@ test("lost response remains unknown across restart; reconcile reads only, never 
   await s.run("reconcile", row.action_id, { disabled: true });
   assert.equal(s.action().status, "reconciled");
   assert.equal(s.action().outcome, "MATCHED");
+  assert.equal(s.action().resolved_by, owner);
   assert.equal(s.writes.length, 1);
 });
 
@@ -144,4 +147,22 @@ test("claim without effect is durable unknown and does not expire with incident 
   s.storage().purgeMemberEvents(future);
   s.storage().purgeManualTimeouts(future);
   assert.equal(s.action().status, "unknown");
+});
+
+test("expired pending action cannot dispatch and terminal history is retained from resolution", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const row = s.action();
+  const expired = row.created_ms + 120001;
+  s.storage().purgeManualTimeouts(expired);
+  assert.equal(s.action().status, "failed");
+  assert.equal(s.action().outcome, "EXPIRED");
+  assert.equal(s.action().resolved_by, null);
+  assert.equal(s.action().resolved_ms, expired);
+  await s.run("confirm", row.action_id);
+  assert.equal(s.writes.length, 0);
+  s.storage().purgeManualTimeouts(expired + 86400000);
+  assert.equal(s.action().status, "failed");
+  s.storage().purgeManualTimeouts(expired + 86400001);
+  assert.equal(s.action(), undefined);
 });

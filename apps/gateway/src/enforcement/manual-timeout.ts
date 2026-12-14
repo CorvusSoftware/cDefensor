@@ -14,7 +14,7 @@ function date(value: unknown): string {
   return new Date(value).toISOString();
 }
 function snapshot(value: unknown, memberId: string, joinedAt: string) {
-  if (!record(value) || !record(value.user) || value.user.id !== memberId || value.user.bot !== false ||
+  if (!record(value) || !record(value.user) || value.user.id !== memberId || (value.user.bot !== undefined && value.user.bot !== false) ||
       date(value.joined_at) !== joinedAt || !Array.isArray(value.roles) ||
       value.roles.length > 250 || !value.roles.every(isSnowflake)) throw new Error("TIMEOUT_CONTEXT_CHANGED");
   const until = value.communication_disabled_until === null ? null : date(value.communication_disabled_until);
@@ -56,14 +56,14 @@ export async function executeManualTimeout(rest: REST, storage: Storage, row: Ti
     });
   } catch (error) {
     if (error instanceof DiscordAPIError && [400, 401, 403, 404].includes(error.status)) {
-      return storage.finishManualTimeout(row.guild_id, row.action_id, "failed", "REJECTED");
+      return storage.finishManualTimeout(row.guild_id, row.action_id, "failed", "REJECTED", actor);
     }
     return claimed;
   }
   try {
     if (snapshot(result, row.member_id, row.joined_at).until !== claimed.requested_until) return claimed;
   } catch { return claimed; }
-  return storage.finishManualTimeout(row.guild_id, row.action_id, "succeeded", "MATCHED");
+  return storage.finishManualTimeout(row.guild_id, row.action_id, "succeeded", "MATCHED", actor);
 }
 
 export async function reconcileManualTimeout(rest: REST, storage: Storage, row: TimeoutAction,
@@ -73,7 +73,10 @@ export async function reconcileManualTimeout(rest: REST, storage: Storage, row: 
   let matched = false;
   try {
     const raw = await rest.get(Routes.guildMember(row.guild_id, row.member_id), { signal });
-    matched = snapshot(raw, row.member_id, row.joined_at).until === row.requested_until;
+    // A verified rejoin is not evidence that the earlier mutation took effect.
+    if (!record(raw) || !record(raw.user) || raw.user.id !== row.member_id) throw new Error("TIMEOUT_CONTEXT_CHANGED");
+    const joined = date(raw.joined_at);
+    if (joined === row.joined_at) matched = snapshot(raw, row.member_id, row.joined_at).until === row.requested_until;
   } catch (error) {
     if (!(error instanceof DiscordAPIError && error.status === 404)) throw error;
   }
@@ -81,5 +84,5 @@ export async function reconcileManualTimeout(rest: REST, storage: Storage, row: 
   signal.throwIfAborted();
   if (!current()) throw new Error("TIMEOUT_CONTEXT_CHANGED");
   if (!matched && Date.now() < requested + 60000) return row;
-  return storage.finishManualTimeout(row.guild_id, row.action_id, "reconciled", matched ? "MATCHED" : "UNCONFIRMED");
+  return storage.finishManualTimeout(row.guild_id, row.action_id, "reconciled", matched ? "MATCHED" : "UNCONFIRMED", actor);
 }

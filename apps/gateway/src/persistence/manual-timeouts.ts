@@ -7,6 +7,7 @@ export type TimeoutAction = {
   action_id: string; incident_id: string; guild_id: string; member_id: string;
   joined_at: string; policy_revision: number; prepared_by: string; created_ms: number;
   previous_until: string | null; requested_until: string | null; status: State; outcome: string | null;
+  resolved_by: string | null; resolved_ms: number | null;
 };
 
 function decode(row: Record<string, unknown> | undefined): TimeoutAction {
@@ -18,12 +19,15 @@ function decode(row: Record<string, unknown> | undefined): TimeoutAction {
       (row.previous_until !== null && typeof row.previous_until !== "string") ||
       (row.requested_until !== null && typeof row.requested_until !== "string") ||
       (row.outcome !== null && typeof row.outcome !== "string") ||
+      (row.resolved_by !== null && !isSnowflake(row.resolved_by)) ||
+      (row.resolved_ms !== null && (typeof row.resolved_ms !== "number" || !Number.isSafeInteger(row.resolved_ms))) ||
       (row.status !== "pending" && row.status !== "failed" && row.status !== "unknown" &&
        row.status !== "succeeded" && row.status !== "reconciled")) throw new Error("TIMEOUT_UNAVAILABLE");
   return { action_id: row.action_id, incident_id: row.incident_id, guild_id: row.guild_id,
     member_id: row.member_id, joined_at: row.joined_at, policy_revision: row.policy_revision,
     prepared_by: row.prepared_by, created_ms: row.created_ms, previous_until: row.previous_until,
-    requested_until: row.requested_until, status: row.status, outcome: row.outcome };
+    requested_until: row.requested_until, status: row.status, outcome: row.outcome,
+    resolved_by: row.resolved_by, resolved_ms: row.resolved_ms };
 }
 
 export function manualTimeouts(db: DatabaseSync) {
@@ -50,11 +54,11 @@ export function manualTimeouts(db: DatabaseSync) {
       AND created_ms BETWEEN ? AND ?
   `);
   const finish = db.prepare(`
-    UPDATE manual_timeouts SET status = ?, outcome = ?
+    UPDATE manual_timeouts SET status = ?, outcome = ?, resolved_by = ?, resolved_ms = ?
     WHERE guild_id = ? AND action_id = ? AND status = 'unknown'
   `);
-  const expire = db.prepare("UPDATE manual_timeouts SET status = 'failed', outcome = 'EXPIRED' WHERE status = 'pending' AND created_ms < ?");
-  const prune = db.prepare("DELETE FROM manual_timeouts WHERE status IN ('failed', 'succeeded', 'reconciled') AND created_ms < ?");
+  const expire = db.prepare("UPDATE manual_timeouts SET status = 'failed', outcome = 'EXPIRED', resolved_ms = ? WHERE status = 'pending' AND created_ms < ?");
+  const prune = db.prepare("DELETE FROM manual_timeouts WHERE status IN ('failed', 'succeeded', 'reconciled') AND resolved_ms < ?");
 
   function source(guildId: string, incidentId: string, now: number) {
     if (!isSnowflake(guildId) || !isUuidV4(incidentId) || !Number.isSafeInteger(now)) throw new Error("TIMEOUT_UNAVAILABLE");
@@ -68,7 +72,7 @@ export function manualTimeouts(db: DatabaseSync) {
     return decode(get.get(guildId, actionId));
   }
   function purgeManualTimeouts(now = Date.now()): void {
-    expire.run(now - 120000);
+    expire.run(now, now - 120000);
     prune.run(now - 86400000);
   }
   purgeManualTimeouts();
@@ -95,8 +99,10 @@ export function manualTimeouts(db: DatabaseSync) {
       return getManualTimeout(guildId, actionId);
     },
     finishManualTimeout(guildId: string, actionId: string,
-      status: "succeeded" | "failed" | "reconciled", outcome: "MATCHED" | "REJECTED" | "UNCONFIRMED"): TimeoutAction {
-      if (finish.run(status, outcome, guildId, actionId).changes !== 1) throw new Error("TIMEOUT_STATE_CONFLICT");
+      status: "succeeded" | "failed" | "reconciled", outcome: "MATCHED" | "REJECTED" | "UNCONFIRMED",
+      actor: string, now = Date.now()): TimeoutAction {
+      if (!isSnowflake(actor) || !Number.isSafeInteger(now)) throw new Error("TIMEOUT_UNAVAILABLE");
+      if (finish.run(status, outcome, actor, now, guildId, actionId).changes !== 1) throw new Error("TIMEOUT_STATE_CONFLICT");
       return getManualTimeout(guildId, actionId);
     },
   };
