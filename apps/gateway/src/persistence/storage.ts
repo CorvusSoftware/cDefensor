@@ -27,6 +27,7 @@ const MIGRATIONS = [
   new URL("../../../../database/migrations/013_role_permission_observations.sql", import.meta.url),
   new URL("../../../../database/migrations/014_member_role_observations.sql", import.meta.url),
   new URL("../../../../database/migrations/015_role_permission_triage.sql", import.meta.url),
+  new URL("../../../../database/migrations/016_member_role_triage.sql", import.meta.url),
 ];
 type RaidMode = "disabled" | "observe";
 function isRaidMode(value: unknown): value is RaidMode {
@@ -91,7 +92,7 @@ function openGuildStorage(directory: string) {
         if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) {
           throw new Error("UNRECOGNIZED_DATABASE");
         }
-      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16) {
         throw new Error("UNSUPPORTED_SCHEMA_VERSION");
       }
       // Only fixed versioned files are executed, in one transaction.
@@ -100,7 +101,7 @@ function openGuildStorage(directory: string) {
         if (!migration) throw new Error("UNSUPPORTED_SCHEMA_VERSION");
         db.exec(readFileSync(migration, "utf8"));
       }
-      db.exec("PRAGMA user_version = 15");
+      db.exec("PRAGMA user_version = 16");
       if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("STORAGE_INTEGRITY_FAILED");
       if (db.prepare("SELECT 1 FROM guilds LEFT JOIN member_policies USING (guild_id) WHERE policy_revision IS NULL LIMIT 1").get()) {
         throw new Error("STORAGE_INTEGRITY_FAILED");

@@ -171,8 +171,15 @@ export async function runGateway(
       if (added.length + removed.length !== 1) return;
       const role = added[0] ?? removed[0];
       if (!role || role === guildId) return;
+      const direction = added.length === 1 ? "add" : "remove";
+      const addedRole = direction === "add" ? newRoles.get(role) : undefined;
+      const mask = addedRole?.permissions?.bitfield;
+      const evidence = addedRole?.id === role && addedRole.guild?.id === guildId &&
+        typeof mask === "bigint" && mask >= 0n && mask <= 18446744073709551615n
+        ? { mask: mask.toString(), classify: (before: string, after: string) => guard.classifyRolePermissionChange(before, after) }
+        : undefined;
       storage.recordMemberRoleChange(guildId, next.id, role, previous.joinedTimestamp,
-        added.length === 1 ? "add" : "remove");
+        direction, Date.now(), evidence);
     } catch { setHealth("DEGRADED"); stop("ROLE_OBSERVATION_REJECTED"); }
   }
   function interactionCreated(interaction: Interaction): void {

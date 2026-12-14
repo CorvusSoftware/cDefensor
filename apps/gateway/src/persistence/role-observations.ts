@@ -57,8 +57,8 @@ export function roleObservations(db: DatabaseSync,
   const pruneMember = db.prepare("DELETE FROM member_role_observations WHERE observed_ms <= ?");
   const insertMember = db.prepare(`
     INSERT INTO member_role_observations
-      (observation_id, guild_id, member_id, role_id, joined_ms, observed_ms, policy_revision, direction)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?
+      (observation_id, guild_id, member_id, role_id, joined_ms, observed_ms, policy_revision, direction, role_mask, severity)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE (SELECT count(*) FROM member_role_observations WHERE guild_id = ?) < 128
       AND (SELECT count(*) FROM member_role_observations) < 4096
     ON CONFLICT(guild_id, member_id, role_id, joined_ms, observed_ms, direction) DO NOTHING
@@ -81,10 +81,15 @@ export function roleObservations(db: DatabaseSync,
         typeof row.joined_ms !== "number" || !Number.isSafeInteger(row.joined_ms) || row.joined_ms < 0 ||
         typeof row.observed_ms !== "number" || !Number.isSafeInteger(row.observed_ms) || row.observed_ms < row.joined_ms ||
         typeof row.policy_revision !== "number" || !Number.isSafeInteger(row.policy_revision) || row.policy_revision < 1 ||
-        (row.direction !== "add" && row.direction !== "remove")) throw new Error("ROLE_OBSERVATION_UNAVAILABLE");
+        (row.direction !== "add" && row.direction !== "remove") ||
+        (row.role_mask === null ? row.severity !== "unclassified" :
+          row.direction !== "add" || !validMask(row.role_mask) || !isSeverity(row.severity) ||
+          (row.role_mask === "0" && row.severity !== "other"))) throw new Error("ROLE_OBSERVATION_UNAVAILABLE");
+    const role_mask = row.role_mask as string | null;
+    const severity = row.severity as "unclassified" | "other" | "elevated" | "critical";
     return { observation_id: row.observation_id, member_id: row.member_id, role_id: row.role_id,
       joined_ms: row.joined_ms, observed_ms: row.observed_ms, policy_revision: row.policy_revision,
-      direction: row.direction === "add" ? "add" as const : "remove" as const };
+      direction: row.direction === "add" ? "add" as const : "remove" as const, role_mask, severity };
   }
   function purgeRoleObservations(now = Date.now()): void {
     const earliest = cutoff(now);
@@ -95,15 +100,27 @@ export function roleObservations(db: DatabaseSync,
   return {
     purgeRoleObservations,
     recordMemberRoleChange(guildId: string, memberId: string, roleId: string, joined: number,
-      direction: "add" | "remove", now = Date.now()) {
+      direction: "add" | "remove", now = Date.now(),
+      evidence?: { mask: string; classify: (before: string, after: string) => string }) {
       cutoff(now);
       if (![guildId, memberId, roleId].every(isSnowflake) || guildId === roleId ||
           !Number.isSafeInteger(joined) || joined < 0 || joined > now ||
-          (direction !== "add" && direction !== "remove")) throw new Error("INVALID_ROLE_OBSERVATION");
+          (direction !== "add" && direction !== "remove") ||
+          (evidence !== undefined && (direction !== "add" || !validMask(evidence.mask)))) {
+        throw new Error("INVALID_ROLE_OBSERVATION");
+      }
       const policy = getPolicy(guildId);
       if (policy.raid_mode !== "observe") return false;
+      let severity: "unclassified" | "other" | "elevated" | "critical" = "unclassified";
+      if (evidence !== undefined) {
+        // Zero grants no bits; nonzero masks use the existing Rust classification.
+        const classified = evidence.mask === "0" ? "other" : evidence.classify("0", evidence.mask);
+        if (!isSeverity(classified)) throw new Error("INVALID_GUARD_RESPONSE");
+        severity = classified;
+        if (getPolicy(guildId).policy_revision !== policy.policy_revision) throw new Error("POLICY_REVISION_CONFLICT");
+      }
       return insertMember.run(randomUUID(), guildId, memberId, roleId, joined, now,
-        policy.policy_revision, direction, guildId).changes === 1;
+        policy.policy_revision, direction, evidence?.mask ?? null, severity, guildId).changes === 1;
     },
     listMemberRoleObservations(guildId: string, memberId: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isSnowflake(memberId)) throw new Error("INVALID_ROLE_OBSERVATION");

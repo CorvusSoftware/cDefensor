@@ -170,7 +170,8 @@ test("member-role journal preserves exact single-role observations, tenant and r
 
 test("owner can list and inspect member-role evidence without persisting actor or name", async t => {
   const s = setup(t);
-  s.storage().recordMemberRoleChange(guild, memberId, role, joined, "add", observed);
+  s.storage().recordMemberRoleChange(guild, memberId, role, joined, "add", observed,
+    { mask: "8", classify: () => "critical" });
   const id = s.storage().listMemberRoleObservations(guild, memberId, now)[0].observation_id;
   async function run(operation, value, actor = owner, transfer = false) {
     const replies = [];
@@ -188,7 +189,11 @@ test("owner can list and inspect member-role evidence without persisting actor o
     assert.deepEqual(replies[1].allowedMentions, { parse: [] });
     return { content: replies[1].content, audits };
   }
-  assert.match((await run("list-member", memberId)).content, /Rôle ajouté/);
+  const list = (await run("list-member", memberId)).content;
+  assert.match(list, /Rôle ajouté/);
+  assert.match(list, /Signal critique \| 8/);
+  assert.match(list, /pas les droits effectifs/);
+  assert.match((await run("list-member", memberId, owner, true)).content, /refusé/);
   assert.match((await run("inspect-member", id)).content, /ID acteur: 11/);
   assert.equal((await run("inspect-member", id, "12")).audits, 0);
   assert.match((await run("inspect-member", id, owner, true)).content, /refusé/);
@@ -256,4 +261,35 @@ test("owner priority command is private, pages, and suppresses disclosure on own
   assert.match(await run(null, "12"), /refusé/);
   assert.match(await run(null, owner, true), /refusé/);
   assert.match(await run("bad"), /refusé/);
+});
+
+test("member role grant triage retains cached evidence, rejects invalid classifications and does not reclassify", t => {
+  const s = setup(t), storage = s.storage();
+  const classify = (before, after) => {
+    assert.equal(before, "0");
+    assert.equal(after, "8");
+    return "critical";
+  };
+  assert.equal(storage.recordMemberRoleChange(other, memberId, role, joined, "add", observed,
+    { mask: "8", classify: () => assert.fail("disabled policy") }), false);
+  assert.equal(storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed,
+    { mask: "8", classify }), true);
+  assert.equal(storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed,
+    { mask: "1", classify: () => "other" }), false);
+  storage.recordMemberRoleChange(guild, memberId, role, joined, "remove", observed + 1);
+  storage.recordMemberRoleChange(guild, memberId, "43", joined, "add", observed + 2,
+    { mask: "0", classify: () => assert.fail("zero mask") });
+  storage.recordMemberRoleChange(guild, memberId, "44", joined, "add", observed + 3);
+  assert.throws(() => storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed + 4,
+    { mask: high, classify: () => "unclassified" }), { message: "INVALID_GUARD_RESPONSE" });
+  assert.throws(() => storage.recordMemberRoleChange(guild, memberId, role, joined, "remove", observed + 4,
+    { mask: "8", classify }));
+  assert.throws(() => storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed + 4,
+    { mask: "18446744073709551616", classify }));
+  storage.setMemberPolicy(guild, 2, "disabled", 2, 60);
+  s.restart();
+  assert.deepEqual(s.storage().listMemberRoleObservations(guild, memberId, now).map(x => [x.role_mask, x.severity]),
+    [[null, "unclassified"], ["0", "other"], [null, "unclassified"], ["8", "critical"]]);
+  assert.deepEqual(s.storage().listMemberRoleObservations(other, memberId, now), []);
+  assert.deepEqual(s.storage().listMemberRoleObservations(guild, memberId, now + 86400000), []);
 });
