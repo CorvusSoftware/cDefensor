@@ -17,9 +17,11 @@ function temporary(t) {
 
 test("configuration validates opaque credentials and dedicated absolute storage", () => {
   const token = "synthetic-only";
-  assert.deepEqual(loadGatewayConfig({ DISCORD_TOKEN: token }), { token, dataDirectory: "/data", manualTimeoutGuild: undefined });
+  assert.deepEqual(loadGatewayConfig({ DISCORD_TOKEN: token }), { token, dataDirectory: "/data", manualTimeoutGuild: undefined, manualQuarantineGuild: undefined });
   assert.equal(loadGatewayConfig({ DISCORD_TOKEN: token, CDEFENSOR_MANUAL_TIMEOUT_GUILD: "42" }).manualTimeoutGuild, "42");
   assert.throws(() => loadGatewayConfig({ DISCORD_TOKEN: token, CDEFENSOR_MANUAL_TIMEOUT_GUILD: "0" }));
+  assert.equal(loadGatewayConfig({ DISCORD_TOKEN: token, CDEFENSOR_MANUAL_QUARANTINE_GUILD: "42" }).manualQuarantineGuild, "42");
+  assert.throws(() => loadGatewayConfig({ DISCORD_TOKEN: token, CDEFENSOR_MANUAL_QUARANTINE_GUILD: "0" }));
   for (const value of [undefined, "", "bad token", "bad\nvalue", "é", "x".repeat(513)]) {
     assert.throws(() => loadGatewayConfig({ DISCORD_TOKEN: value }), { message: "INVALID_DISCORD_TOKEN" });
   }

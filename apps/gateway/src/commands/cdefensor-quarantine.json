@@ -1,0 +1,90 @@
+{
+  "name": "cdefensor-quarantine",
+  "description": "Apply or release an explicitly reviewed channel restriction",
+  "description_localizations": {
+    "fr": "Appliquer ou libérer une restriction de salon examinée explicitement",
+    "de": "Geprüfte Kanalbeschränkung anwenden oder aufheben"
+  },
+  "type": 1,
+  "default_member_permissions": "8",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 3,
+      "name": "operation",
+      "description": "Apply, release, reconcile, status or list",
+      "description_localizations": {
+        "fr": "Appliquer, libérer, réconcilier, consulter ou lister",
+        "de": "Anwenden, aufheben, abgleichen, prüfen oder auflisten"
+      },
+      "required": true,
+      "choices": [
+        {
+          "name": "Apply",
+          "value": "apply",
+          "name_localizations": {
+            "fr": "Appliquer",
+            "de": "Anwenden"
+          }
+        },
+        {
+          "name": "Release",
+          "value": "release",
+          "name_localizations": {
+            "fr": "Libérer",
+            "de": "Aufheben"
+          }
+        },
+        {
+          "name": "Reconcile",
+          "value": "reconcile",
+          "name_localizations": {
+            "fr": "Réconcilier",
+            "de": "Abgleichen"
+          }
+        },
+        {
+          "name": "Status",
+          "value": "status",
+          "name_localizations": {
+            "fr": "État",
+            "de": "Status"
+          }
+        },
+        {
+          "name": "List",
+          "value": "list",
+          "name_localizations": {
+            "fr": "Lister",
+            "de": "Auflisten"
+          }
+        }
+      ]
+    },
+    {
+      "type": 3,
+      "name": "id",
+      "description": "Saved plan or action UUID; omit for list",
+      "description_localizations": {
+        "fr": "UUID du plan ou de l'action ; omettre pour lister",
+        "de": "Plan- oder Aktions-UUID; für Liste weglassen"
+      },
+      "min_length": 36,
+      "max_length": 36
+    },
+    {
+      "type": 5,
+      "name": "verified",
+      "description": "Confirm independently verified violation or reviewed release",
+      "description_localizations": {
+        "fr": "Confirmer une infraction vérifiée ou une libération examinée",
+        "de": "Unabhängig geprüften Verstoß oder Aufhebung bestätigen"
+      }
+    }
+  ]
+}
