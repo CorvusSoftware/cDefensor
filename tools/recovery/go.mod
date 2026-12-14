@@ -1,3 +1,3 @@
 module github.com/CorvusSoftware/cDefensor/tools/recovery
 
-go 1.26.9
+go 1.26.12
