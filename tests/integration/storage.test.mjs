@@ -31,7 +31,7 @@ test("migration persists distinct guild IDs and reopens without data loss", (t) 
   } finally { storage.close(); }
   const db = new DatabaseSync(databasePath(directory));
   try {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 16);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 17);
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
     assert.equal(db.prepare("SELECT count(*) AS count FROM guilds").get().count, 3);
   } finally { db.close(); }
@@ -59,9 +59,9 @@ test("startup refuses unknown schemas and cannot migrate a busy database", (t) =
     db.exec("CREATE TABLE sqliteXunrelated (id INTEGER)");
     assert.throws(() => openStorage(directory), { message: "UNRECOGNIZED_DATABASE" });
     assert.equal(db.prepare("PRAGMA user_version").get().user_version, 0);
-    db.exec("DROP TABLE sqliteXunrelated; PRAGMA user_version = 17");
+    db.exec("DROP TABLE sqliteXunrelated; PRAGMA user_version = 18");
     assert.throws(() => openStorage(directory), { message: "UNSUPPORTED_SCHEMA_VERSION" });
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 17);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 18);
     db.exec("PRAGMA user_version = 0");
   } finally { db.close(); }
   openStorage(directory).close();
@@ -111,4 +111,27 @@ test("migration 016 preserves legacy member role evidence without inventing perm
     assert.equal(row.severity, "unclassified");
     assert.equal(row.observed_ms, observed);
   } finally { storage.close(); }
+});
+
+test("migration 017 retains v16 events without scheduling historical observations", t => {
+  const directory = temporary(t), guild = "42";
+  const migrations = fileURLToPath(new URL("../../database/migrations/", import.meta.url));
+  const db = new DatabaseSync(databasePath(directory));
+  try {
+    for (const name of readdirSync(migrations).filter(name => /^0(?:0[1-9]|1[0-6])_.*\.sql$/.test(name)).sort()) {
+      db.exec(readFileSync(join(migrations, name), "utf8"));
+    }
+    db.prepare("INSERT INTO guilds VALUES (?)").run(guild);
+    db.prepare("INSERT INTO member_events VALUES (?, ?, '43', ?, 1, 1)")
+      .run("00000000-0000-4000-8000-000000000001", guild, new Date().toISOString());
+    db.exec("PRAGMA user_version = 16");
+  } finally { db.close(); }
+  openStorage(directory).close();
+  const read = new DatabaseSync(databasePath(directory), { readOnly: true });
+  try {
+    assert.equal(read.prepare("PRAGMA user_version").get().user_version, 17);
+    assert.equal(read.prepare("SELECT count(*) AS n FROM member_events").get().n, 1);
+    assert.equal(read.prepare("SELECT count(*) AS n FROM deferred_member_observations").get().n, 0);
+    assert.deepEqual(read.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally { read.close(); }
 });

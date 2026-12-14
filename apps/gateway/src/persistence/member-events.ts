@@ -4,6 +4,9 @@ import type { normalizeMemberJoined } from "../discord/member-joined.js";
 import { isSnowflake, isUuidV4 } from "../identifiers.js";
 import type { Guard } from "../orchestration/guard.js";
 
+type MemberEvent = ReturnType<typeof normalizeMemberJoined>;
+type ReviewGuard = Pick<Guard, "proposeRaidReview" | "classifyRaidReview">;
+const BATCH_SIZE = 16;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 // Only the gateway owns this database and calls this journal synchronously.
@@ -20,11 +23,20 @@ export function memberEventJournal(
     WHERE (SELECT count(*) FROM member_events WHERE guild_id = ?) < 10000
       AND (SELECT count(*) FROM member_events) < 100000
   `);
+  const defer = db.prepare("INSERT INTO deferred_member_observations (event_id, due_at) VALUES (?, ?)");
+  const due = db.prepare(`
+    SELECT e.event_id, e.guild_id, e.member_id, e.occurred_at, e.is_bot, e.policy_revision
+    FROM deferred_member_observations d JOIN member_events e USING (event_id)
+    WHERE d.due_at <= ? ORDER BY d.due_at, d.event_id LIMIT ?
+  `);
+  const consume = db.prepare("DELETE FROM deferred_member_observations WHERE event_id = ?");
+  // A deferred arrival must not enter the before-count until its own evaluation.
   const evidence = db.prepare(`
     SELECT count(DISTINCT CASE WHEN event_id <> ? THEN member_id END) AS before_count,
            count(DISTINCT member_id) AS after_count
     FROM member_events
     WHERE guild_id = ? AND policy_revision = ? AND occurred_at > ? AND occurred_at <= ?
+      AND NOT EXISTS (SELECT 1 FROM deferred_member_observations d WHERE d.event_id = member_events.event_id)
   `);
   const observe = db.prepare(`
     INSERT INTO member_observations
@@ -39,7 +51,7 @@ export function memberEventJournal(
   function purgeMemberEvents(now = Date.now()): void {
     prune.run(cutoff(now));
   }
-  function recordMemberJoined(event: ReturnType<typeof normalizeMemberJoined>, now = Date.now()) {
+  function insertMemberJoined(event: MemberEvent, now = Date.now()) {
     const earliest = cutoff(now);
     const timestamp = Date.parse(event.occurred_at);
     if (event.schema_version !== 1 || event.kind !== "member_joined" ||
@@ -59,46 +71,46 @@ export function memberEventJournal(
       }
       return { status: "duplicate" as const, event_id: previous.event_id };
     }
-    const result = insert.run(event.event_id, event.guild_id, event.member_id, event.occurred_at,
+    const write = () => insert.run(event.event_id, event.guild_id, event.member_id, event.occurred_at,
       Number(event.is_bot), policy.policy_revision, event.guild_id);
-    if (result.changes !== 1) throw new Error("MEMBER_EVENT_JOURNAL_FULL");
+    if (write().changes !== 1 && (prune.run(earliest).changes === 0 || write().changes !== 1)) {
+      throw new Error("MEMBER_EVENT_JOURNAL_FULL");
+    }
+    if (timestamp > now) defer.run(event.event_id, event.occurred_at);
     return { status: "recorded" as const, event_id: event.event_id };
   }
-  function recordMemberObservation(
-    event: ReturnType<typeof normalizeMemberJoined>, guard: Pick<Guard, "proposeRaidReview" | "classifyRaidReview">,
-    now = Date.now(),
-  ) {
+  function evaluate(event: Pick<MemberEvent, "guild_id" | "member_id" | "occurred_at" | "is_bot"> & { event_id: string },
+    policy: ReturnType<typeof getPolicy>, guard: ReviewGuard, now: number) {
+    const end = new Date(now).toISOString();
+    const start = new Date(now - policy.window_seconds * 1000).toISOString();
+    if (event.occurred_at <= start || event.occurred_at > end) return;
+    const counts = evidence.get(event.event_id, event.guild_id, policy.policy_revision, start, end);
+    if (!counts || typeof counts.before_count !== "number" || typeof counts.after_count !== "number") {
+      throw new Error("INVALID_RAID_EVIDENCE");
+    }
+    const review = guard.proposeRaidReview(counts.before_count, counts.after_count, policy.join_threshold);
+    if (typeof review !== "boolean") throw new Error("INVALID_GUARD_RESPONSE");
+    const severity = review ? guard.classifyRaidReview(counts.after_count, policy.join_threshold, policy.window_seconds) : null;
+    if (review && severity !== "moderate" && severity !== "elevated") throw new Error("INVALID_GUARD_RESPONSE");
+    const botStatus = event.is_bot ? inspectBotPolicy(event.guild_id, event.member_id) : "not_evaluated";
+    const current = getPolicy(event.guild_id);
+    if (current.raid_mode !== "observe" || current.policy_revision !== policy.policy_revision) {
+      throw new Error("STALE_MEMBER_POLICY");
+    }
+    // A bot arrival is a factual observation, not an unauthorized-bot finding.
+    // Preserve one incident per event; a crossing takes precedence.
+    if (review || event.is_bot) {
+      observe.run(randomUUID(), randomUUID(), event.event_id, end,
+        review ? "RAID_THRESHOLD_EXCEEDED" : "BOT_ARRIVAL_OBSERVED",
+        counts.after_count, policy.join_threshold, policy.window_seconds,
+        review ? severity : "unclassified", botStatus);
+    }
+  }
+  function record(event: MemberEvent, now: number, guard?: ReviewGuard) {
     db.exec("BEGIN IMMEDIATE");
     try {
-      const result = recordMemberJoined(event, now);
-      if (result.status === "recorded") {
-        const policy = getPolicy(event.guild_id);
-        const end = new Date(now).toISOString();
-        const start = new Date(now - policy.window_seconds * 1000).toISOString();
-        if (event.occurred_at > start && event.occurred_at <= end) {
-          const counts = evidence.get(event.event_id, event.guild_id, policy.policy_revision, start, end);
-          if (!counts || typeof counts.before_count !== "number" || typeof counts.after_count !== "number") {
-            throw new Error("INVALID_RAID_EVIDENCE");
-          }
-          const review = guard.proposeRaidReview(counts.before_count, counts.after_count, policy.join_threshold);
-          if (typeof review !== "boolean") throw new Error("INVALID_GUARD_RESPONSE");
-          const severity = review ? guard.classifyRaidReview(counts.after_count, policy.join_threshold, policy.window_seconds) : null;
-          if (review && severity !== "moderate" && severity !== "elevated") throw new Error("INVALID_GUARD_RESPONSE");
-          const botStatus = event.is_bot ? inspectBotPolicy(event.guild_id, event.member_id) : "not_evaluated";
-          const current = getPolicy(event.guild_id);
-          if (current.raid_mode !== "observe" || current.policy_revision !== policy.policy_revision) {
-            throw new Error("STALE_MEMBER_POLICY");
-          }
-          // A bot arrival is a factual observation, not an unauthorized-bot finding.
-          // Preserve one incident per event; a crossing takes precedence.
-          if (review || event.is_bot) {
-            observe.run(randomUUID(), randomUUID(), event.event_id, end,
-              review ? "RAID_THRESHOLD_EXCEEDED" : "BOT_ARRIVAL_OBSERVED",
-              counts.after_count, policy.join_threshold, policy.window_seconds,
-              review ? severity : "unclassified", botStatus);
-          }
-        }
-      }
+      const result = insertMemberJoined(event, now);
+      if (guard && result.status === "recorded") evaluate(event, getPolicy(event.guild_id), guard, now);
       db.exec("COMMIT");
       return result;
     } catch (error) {
@@ -106,6 +118,35 @@ export function memberEventJournal(
       throw error;
     }
   }
+  function processDueMemberObservations(guard: ReviewGuard, now = Date.now()) {
+    cutoff(now);
+    const rows = due.all(new Date(now).toISOString(), BATCH_SIZE);
+    if (!rows.length) return false;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows) {
+        if (!isUuidV4(row.event_id) || !isSnowflake(row.guild_id) || !isSnowflake(row.member_id) ||
+            typeof row.occurred_at !== "string" || (row.is_bot !== 0 && row.is_bot !== 1)) {
+          throw new Error("INVALID_MEMBER_EVENT");
+        }
+        const policy = getPolicy(row.guild_id);
+        consume.run(row.event_id);
+        if (policy.raid_mode !== "observe" || policy.policy_revision !== row.policy_revision) continue;
+        evaluate({ event_id: row.event_id, guild_id: row.guild_id, member_id: row.member_id,
+          occurred_at: row.occurred_at, is_bot: row.is_bot === 1 }, policy, guard, now);
+      }
+      db.exec("COMMIT");
+      return rows.length === BATCH_SIZE;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   purgeMemberEvents();
-  return { recordMemberJoined, recordMemberObservation, purgeMemberEvents };
+  return {
+    recordMemberJoined: (event: MemberEvent, now = Date.now()) => record(event, now),
+    recordMemberObservation: (event: MemberEvent, guard: ReviewGuard, now = Date.now()) =>
+      record(event, now, guard),
+    processDueMemberObservations, purgeMemberEvents,
+  };
 }

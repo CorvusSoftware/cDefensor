@@ -13,3 +13,5 @@ M03 en cours : première tranche journal 004_member_events après validation nat
 M03 après 016 : attribution des rôles incertaine pendant la dernière minute de rétention, couverture stricte des pages pleines pour les trois types d’audit. Revalider le tableau interne `GuildMember._roles` à chaque mise à jour de Discord.js (test de cache incomplet dans discord-lifecycle.test.mjs). Quatre régressions ajoutées, 170 tests locaux réussis avec Discord simulé. M03 reste ouvert.
 
 M03 après PR #39 : acquittement lié au propriétaire actuel pour préparer et confirmer un timeout. Les lectures appliquent les bornes de rétention avant purge sans masquer les résultats inconnus ni les restrictions actives. Cinq régressions ajoutées, 175 tests locaux réussis. M03 reste ouvert.
+
+M03 après PR #40 : reprise unique après purge sur saturation des journaux de membres et de rôles. Migration 017 deferred_member_observations pour les arrivées en avance de 60 s au plus. Évaluation transactionnelle par lots de 16 lorsque le Gateway est prêt, sans replay historique. 184 tests locaux réussis avec Discord simulé. M03 reste ouvert.

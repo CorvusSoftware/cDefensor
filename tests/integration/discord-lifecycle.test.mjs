@@ -459,3 +459,52 @@ test("missing cached roles cannot turn a multi-role update into a single grant o
       [["add", "44", "unclassified", null]]);
   } finally { storage.close(); }
 });
+
+test("gateway evaluates a deferred bot arrival without another delivery after resume", async t => {
+  const s = setup(t), start = Date.now();
+  const seed = openStorage(s.dataDirectory);
+  try { seed.registerGuild(guildId); seed.setMemberPolicy(guildId, 1, "observe", 2, 60); }
+  finally { seed.close(); }
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: start });
+  const done = s.run(), guild = readyGuild(s);
+  const read = new DatabaseSync(join(s.dataDirectory, "cdefensor.sqlite"), { readOnly: true });
+  const count = () => read.prepare("SELECT count(*) AS n FROM member_observations").get().n;
+  try {
+    s.client.emit(Events.GuildMemberAdd, { ...member(guild, "42"), joinedTimestamp: start + 200,
+      user: { id: "42", bot: true } });
+    await turn();
+    t.mock.timers.tick(100);
+    assert.equal(count(), 0);
+    s.client.emit(Events.ShardDisconnect, {}, 0);
+    t.mock.timers.tick(100);
+    assert.equal(count(), 0);
+    s.client.emit(Events.ShardResume, 0, 0);
+    t.mock.timers.tick(100);
+    assert.equal(count(), 1);
+    assert.equal(read.prepare("SELECT count(*) AS n FROM deferred_member_observations").get().n, 0);
+  } finally { read.close(); s.controller.abort(); await done; }
+});
+
+test("gateway drains full deferred batches across turns within a one-second window", async t => {
+  const s = setup(t), start = Date.now();
+  const seed = openStorage(s.dataDirectory);
+  try { seed.registerGuild(guildId); seed.setMemberPolicy(guildId, 1, "observe", 161, 1); }
+  finally { seed.close(); }
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: start });
+  const done = s.run(), guild = readyGuild(s);
+  const read = new DatabaseSync(join(s.dataDirectory, "cdefensor.sqlite"), { readOnly: true });
+  const waiting = () => read.prepare("SELECT count(*) AS n FROM deferred_member_observations").get().n;
+  try {
+    for (let i = 1; i <= 161; i++) {
+      s.client.emit(Events.GuildMemberAdd, { ...member(guild, String(i)), joinedTimestamp: start + 1 });
+    }
+    for (let i = 0; i < 11; i++) await turn();
+    assert.equal(waiting(), 161);
+    t.mock.timers.tick(100);
+    assert.equal(waiting(), 145);
+    for (let i = 0; i < 10; i++) await turn();
+    assert.equal(waiting(), 0);
+    const rows = read.prepare("SELECT observed_members FROM member_observations").all();
+    assert.deepEqual(rows.map(x => x.observed_members), [161]);
+  } finally { read.close(); s.controller.abort(); await done; }
+});
