@@ -1,14 +1,40 @@
 import { mkdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join, parse, resolve } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { validateDataDirectory } from "../configuration.js";
 
 const MIGRATION = new URL("../../../../database/migrations/001_guilds.sql", import.meta.url);
 
 export function openStorage(directory: string) {
-  if (!isAbsolute(directory) || directory.includes("\0") || resolve(directory) === parse(directory).root) {
-    throw new Error("INVALID_DATA_DIRECTORY");
-  }
+  directory = validateDataDirectory(directory);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
+  // Keep the reservation in a separate database so it cannot block business writes.
+  const lock = new DatabaseSync(join(directory, "gateway-lock.sqlite"));
+  try {
+    lock.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+  } catch {
+    lock.close();
+    throw new Error("STORAGE_LOCK_UNAVAILABLE");
+  }
+  try {
+    const storage = openGuildStorage(directory);
+    let closed = false;
+    return {
+      ...storage,
+      close(): void {
+        if (closed) return;
+        storage.close();
+        lock.close();
+        closed = true;
+      },
+    };
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+}
+
+function openGuildStorage(directory: string) {
   const db = new DatabaseSync(join(directory, "cdefensor.sqlite"), {
     enableForeignKeyConstraints: true,
     enableDoubleQuotedStringLiterals: false,

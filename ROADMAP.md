@@ -55,7 +55,7 @@ Sortie : un seul flux synthétique traverse un vrai contrat TypeScript/Rust ; te
 
 Dépendances : M01. Propriétaires : TypeScript/SQL.
 
-Première tranche : stockage SQLite via node:sqlite, migration transactionnelle 001_guilds, requêtes paramétrées, IDs uint64 textuels, WAL, contrôle d'intégrité et commande locale check:storage. Quatre tests réussis sur Node 22.16.0/TypeScript 5.8.3 disponibles localement ; CI avec versions épinglées requise. Aucun accès Discord ; configuration du token, singleton et lifecycle à la prochaine tranche.
+Première tranche : stockage SQLite via node:sqlite, migration transactionnelle 001_guilds, requêtes paramétrées, IDs uint64 textuels, WAL, contrôle d'intégrité et commande locale check:storage. Quatre tests réussis sur Node 22.16.0/TypeScript 5.8.3 disponibles localement ; CI push/PR #10 verte et fusion confirmée. Deuxième tranche : validation du token par environnement et du répertoire, commande check:gateway sans connexion réseau, réservation SQLite séparée maintenue jusqu'à fermeture du stockage, avec reprise après SIGKILL. Quatre nouveaux tests locaux réussis sur Node 22.16.0/TypeScript 5.8.3 ; CI versions épinglées requise. Connexion Discord et statut de santé runtime à la prochaine tranche.
 - [ ] Connexion, intents strictement nécessaires, lifecycle, gestion des événements/partials, reconnexion, backpressure, shutdown propre ; aucun token dans les workers.
 - [ ] Configuration validée au démarrage, secrets par environnement, mode test isolé, statut santé/dégradation, prévention du lancement concurrent.
 - [ ] SQLite WAL selon besoin, FK, migrations versionnées transactionnelles, contrôle d'intégrité, accès paramétré ; persistance sur /data ou chemin configuré.
