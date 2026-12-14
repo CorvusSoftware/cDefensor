@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -343,4 +343,83 @@ test("both role journals reclaim expired slots without evicting live evidence", 
   assert.deepEqual(add("501", later), [false, false]);
   assert.equal(storage.listRoleObservations(guild, "101", later).length, 1);
   assert.equal(storage.listMemberRoleObservations(guild, "101", later).length, 1);
+});
+
+test("member priority pages retain sensitive grants in severity, time and UUID order", t => {
+  const s = setup(t), storage = s.storage();
+  const add = (id, mask, severity, time = observed) => storage.recordMemberRoleChange(
+    guild, id, role, joined, "add", time, { mask, classify: () => severity });
+  for (let i = 0; i < 6; i++) add(String(200 + i), "8", "critical");
+  add("300", "2", "elevated", observed + 2);
+  add("301", "8", "critical", observed + 1);
+  add("302", "1", "other");
+  add("303", "8", "critical", now + 1);
+  storage.recordMemberRoleChange(guild, "304", role, joined, "remove", observed);
+  storage.recordMemberRoleChange(guild, "305", role, joined, "add", observed);
+  assert.deepEqual(storage.listPriorityRoleObservations(guild, null, now).entries, []);
+  const first = storage.listPriorityMemberRoleObservations(guild, null, now);
+  assert.equal(first.entries.length, 5);
+  assert.ok(first.next_cursor && first.next_cursor.length <= 64);
+  const second = storage.listPriorityMemberRoleObservations(guild, first.next_cursor, now);
+  assert.equal(second.next_cursor, null);
+  const rows = [...first.entries, ...second.entries];
+  assert.equal(rows[0].member_id, "301");
+  assert.equal(rows[7].member_id, "300");
+  assert.deepEqual(rows.slice(0, 7).map(row => row.role_mask), Array(7).fill("8"));
+  const tied = rows.slice(1, 7).map(row => row.observation_id);
+  assert.deepEqual(tied, [...new Set(tied)].sort().reverse());
+  assert.deepEqual(storage.listPriorityMemberRoleObservations(other, first.next_cursor, now).entries, []);
+  assert.throws(() => storage.listPriorityRoleObservations(guild, first.next_cursor, now));
+  storage.setMemberPolicy(guild, 2, "disabled", 2, 60);
+  s.restart();
+  assert.deepEqual(s.storage().listPriorityMemberRoleObservations(guild, null, now), first);
+  const later = s.storage().listPriorityMemberRoleObservations(guild, null, observed + 86400000);
+  assert.deepEqual(later.entries.map(row => row.member_id), ["303", "301", "300"]);
+});
+
+test("member priority is private and suppresses disclosure on invalid options or ownership transfer", async t => {
+  const storage = setup(t).storage();
+  for (let i = 0; i < 6; i++) storage.recordMemberRoleChange(guild, memberId, String(400 + i), joined,
+    "add", observed + i, { mask: "8", classify: () => "critical" });
+  async function run({ cursor = null, id = null, actor = owner, transfer = false, locale = "fr" } = {}) {
+    const replies = [];
+    let reads = 0;
+    const interaction = { guildId: guild, inGuild: () => true, user: { id: actor }, locale,
+      client: { user: { id: bot }, rest: { async get(path) {
+        assert.equal(path, "/guilds/" + guild);
+        return { id: guild, owner_id: ++reads === 2 && transfer ? "99" : owner };
+      } } }, options: { getString: name => ({ operation: "priority-member", id, cursor })[name] },
+      deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
+    await handleRoleAudit(interaction, storage, new AbortController().signal, () => true);
+    assert.equal(replies[0].flags, 64);
+    assert.deepEqual(replies[1].allowedMentions, { parse: [] });
+    assert.ok(replies[1].content.length <= 2000);
+    return replies[1].content;
+  }
+  const first = await run();
+  assert.match(first, /Signal critique/);
+  assert.match(first, /permissions en cache/);
+  assert.ok(first.includes("Membre " + memberId + " | Rôle 405 | Signal critique"));
+  const cursor = first.match(/Curseur suivant: (\S+)/)?.[1];
+  assert.ok(cursor);
+  const last = await run({ cursor });
+  assert.ok(last.includes("Membre " + memberId + " | Rôle 400 | Signal critique"));
+  assert.doesNotMatch(last, /Curseur suivant/);
+  for (const options of [{ actor: "11" }, { transfer: true }, { id: memberId }, { cursor: "bad" },
+    { cursor: "0|" + observed + "|00000000-0000-4000-8000-000000000001" }]) {
+    const denied = await run(options);
+    assert.match(denied, /refusé/);
+    assert.ok(!denied.includes(memberId));
+  }
+  assert.match(await run({ locale: "en" }), /Critical signal/);
+  assert.match(await run({ locale: "de" }), /Kritisches Signal/);
+});
+
+test("role audit command advertises member priority with an optional cursor and no required ID", () => {
+  const definition = JSON.parse(readFileSync(new URL("../../apps/gateway/src/commands/cdefensor-role-audit.json", import.meta.url), "utf8"));
+  const option = name => definition.options.find(item => item.name === name);
+  const choice = option("operation").choices.find(item => item.value === "priority-member");
+  assert.ok(choice?.name_localizations.fr && choice.name_localizations.de);
+  assert.equal(option("id").required, false);
+  assert.equal(option("cursor").max_length, 64);
 });

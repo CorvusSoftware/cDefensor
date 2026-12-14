@@ -63,16 +63,24 @@
             "fr": "File prioritaire",
             "de": "Prioritätsliste"
           }
+        },
+        {
+          "name": "Priority member role grants",
+          "value": "priority-member",
+          "name_localizations": {
+            "fr": "Attributions de rôles prioritaires",
+            "de": "Priorisierte Rollenzuweisungen"
+          }
         }
       ]
     },
     {
       "type": 3,
       "name": "id",
-      "description": "Role/member ID or observation UUID; omit for priority",
+      "description": "Role/member ID or observation UUID. Omit for either priority queue.",
       "description_localizations": {
-        "fr": "ID du rôle/membre ou UUID d'observation ; omettre pour priority",
-        "de": "Rollen-/Mitglieds-ID oder Beobachtungs-UUID; bei priority weglassen"
+        "fr": "ID du rôle ou du membre, ou UUID. Omettre pour les deux files prioritaires.",
+        "de": "Rollen-/Mitglieds-ID oder UUID. Für beide Prioritätslisten weglassen."
       },
       "required": false,
       "min_length": 1,
@@ -81,10 +89,10 @@
     {
       "type": 3,
       "name": "cursor",
-      "description": "Optional cursor for the priority queue",
+      "description": "Optional cursor from the selected priority queue",
       "description_localizations": {
-        "fr": "Curseur facultatif de la file prioritaire",
-        "de": "Optionaler Cursor der Prioritätsliste"
+        "fr": "Curseur facultatif de la file prioritaire choisie",
+        "de": "Optionaler Cursor der gewählten Prioritätsliste"
       },
       "max_length": 64
     }

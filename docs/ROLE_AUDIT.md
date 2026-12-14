@@ -29,3 +29,11 @@ La commande cdefensor-role-audit accepte priority (sans ID, curseur facultatif).
 ### Classement des attributions individuelles de rôles (M03)
 
 La migration 016 conserve, uniquement pour un ajout individuel observé en mode observe, le masque décimal uint64 des permissions du rôle présent dans le cache du même serveur au moment de la réception. Le Guard Rust réutilise le classement des bits sensibles (critical pour Administrator, elevated pour les autres bits sélectionnés, other sinon). Un masque nul est other ; une preuve absente ou invalide dans le cache, un retrait ou une observation historique reste unclassified. L'observation factuelle demeure même sans masque. Le classement n'est pas recalculé après changement du rôle ou de la politique. La commande propriétaire list-member affiche la gravité et le masque conservés. Le cache peut être incomplet ou obsolète ; le masque ne prouve ni un gain de droits effectifs (autres rôles, propriétaire, overwrites), ni une infraction. Aucune sanction, attribution supplémentaire, lecture réseau ou extension de rétention.
+
+### Retrouver les attributions sensibles du serveur
+
+Le propriétaire peut utiliser `/cdefensor-role-audit operation:priority-member` sans fournir d’ID. La commande reste à enregistrer sur Discord dans un environnement autorisé. La réponse éphémère présente les ajouts individuels classés `critical` puis `elevated`, par date de réception et UUID décroissants à gravité égale. Chaque ligne indique l’UUID de l’observation, les identifiants du membre et du rôle, la gravité, la date UTC et le masque conservé. Les retraits et les ajouts non classés ou classés `other` restent consultables via `list-member`.
+
+Chaque page contient au plus cinq observations des dernières 24 h. Pour continuer, reprendre le curseur affiché avec la même opération. Les curseurs de `priority` et de `priority-member` sont distincts. La liste évolue avec les arrivées et les expirations. Pour examiner une correspondance éventuelle dans le journal Discord, utiliser `inspect-member` avec l’UUID de l’observation.
+
+Le Gateway vérifie le propriétaire avant et après lecture. La file utilise le classement enregistré à la réception. Elle ne prouve aucun gain effectif de droits et ne déclenche aucune sanction.

@@ -39,13 +39,14 @@ export function roleObservations(db: DatabaseSync,
     SELECT * FROM role_permission_observations WHERE guild_id = ? AND role_id = ?
       AND observed_ms > ? AND observed_ms <= ? ORDER BY observed_ms DESC, observation_id DESC LIMIT 5
   `);
-  const priority = db.prepare(`
-    SELECT * FROM role_permission_observations WHERE guild_id = ?
-      AND observed_ms > ? AND observed_ms <= ? AND severity IN ('critical', 'elevated')
+  const priorityFilter = `
+    WHERE guild_id = ? AND observed_ms > ? AND observed_ms <= ? AND severity IN ('critical', 'elevated')
       AND (CASE severity WHEN 'critical' THEN 0 ELSE 1 END > ?
         OR (CASE severity WHEN 'critical' THEN 0 ELSE 1 END = ? AND (observed_ms, observation_id) < (?, ?)))
     ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, observed_ms DESC, observation_id DESC LIMIT 6
-  `);
+  `;
+  const priority = db.prepare("SELECT * FROM role_permission_observations " + priorityFilter);
+  const memberPriority = db.prepare("SELECT * FROM member_role_observations " + priorityFilter);
   const read = db.prepare(`
     SELECT * FROM role_permission_observations WHERE guild_id = ? AND observation_id = ?
       AND observed_ms > ? AND observed_ms <= ?
@@ -90,6 +91,27 @@ export function roleObservations(db: DatabaseSync,
     return { observation_id: row.observation_id, member_id: row.member_id, role_id: row.role_id,
       joined_ms: row.joined_ms, observed_ms: row.observed_ms, policy_revision: row.policy_revision,
       direction: row.direction === "add" ? "add" as const : "remove" as const, role_mask, severity };
+  }
+  function priorityReader<T extends { severity: string; observed_ms: number; observation_id: string }>(
+    statement: typeof priority, parse: (row: Record<string, unknown>) => T, prefix: string) {
+    return (guildId: string, cursor: string | null, now = Date.now()) => {
+      if (!isSnowflake(guildId)) throw new Error("INVALID_ROLE_OBSERVATION");
+      const earliest = cutoff(now);
+      let rank = -1, time = now, id = "";
+      if (cursor !== null) {
+        if (typeof cursor !== "string" || cursor.length > 64 || !cursor.startsWith(prefix)) throw new Error("INVALID_ROLE_OBSERVATION");
+        const parts = cursor.slice(prefix.length).split("|");
+        const [rawRank, rawTime, rawId] = parts;
+        if (parts.length !== 3 || (rawRank !== "0" && rawRank !== "1") ||
+            !rawTime || !/^[1-9][0-9]{0,15}$/.test(rawTime) || !Number.isSafeInteger(Number(rawTime)) ||
+            Number(rawTime) > now || !isUuidV4(rawId)) throw new Error("INVALID_ROLE_OBSERVATION");
+        rank = Number(rawRank); time = Number(rawTime); id = rawId;
+      }
+      const rows = statement.all(guildId, earliest, now, rank, rank, time, id).map(parse);
+      const entries = rows.slice(0, 5), last = entries[4];
+      return { entries, next_cursor: rows.length > 5 && last ?
+        prefix + [last.severity === "critical" ? 0 : 1, last.observed_ms, last.observation_id].join("|") : null };
+    };
   }
   function purgeRoleObservations(now = Date.now()): void {
     const earliest = cutoff(now);
@@ -153,24 +175,8 @@ export function roleObservations(db: DatabaseSync,
       if (!isSnowflake(guildId) || !isSnowflake(roleId)) throw new Error("INVALID_ROLE_OBSERVATION");
       return list.all(guildId, roleId, cutoff(now), now).map(decode);
     },
-    listPriorityRoleObservations(guildId: string, cursor: string | null, now = Date.now()) {
-      if (!isSnowflake(guildId)) throw new Error("INVALID_ROLE_OBSERVATION");
-      const earliest = cutoff(now);
-      let rank = -1, time = now, id = "";
-      if (cursor !== null) {
-        if (typeof cursor !== "string" || cursor.length > 64) throw new Error("INVALID_ROLE_OBSERVATION");
-        const parts = cursor.split("|");
-        const [rawRank, rawTime, rawId] = parts;
-        if (parts.length !== 3 || (rawRank !== "0" && rawRank !== "1") ||
-            !rawTime || !/^[1-9][0-9]{0,15}$/.test(rawTime) || !Number.isSafeInteger(Number(rawTime)) ||
-            Number(rawTime) > now || !isUuidV4(rawId)) throw new Error("INVALID_ROLE_OBSERVATION");
-        rank = Number(rawRank); time = Number(rawTime); id = rawId;
-      }
-      const rows = priority.all(guildId, earliest, now, rank, rank, time, id).map(decode);
-      const entries = rows.slice(0, 5), last = entries[4];
-      return { entries, next_cursor: rows.length > 5 && last ?
-        [last.severity === "critical" ? 0 : 1, last.observed_ms, last.observation_id].join("|") : null };
-    },
+    listPriorityRoleObservations: priorityReader(priority, decode, ""),
+    listPriorityMemberRoleObservations: priorityReader(memberPriority, decodeMember, "m|"),
     getRoleObservation(guildId: string, id: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isUuidV4(id)) throw new Error("INVALID_ROLE_OBSERVATION");
       const source = decode(read.get(guildId, id, cutoff(now), now));
