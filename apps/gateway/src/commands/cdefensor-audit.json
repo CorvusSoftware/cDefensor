@@ -22,7 +22,26 @@
         "fr": "Curseur facultatif de la page précédente",
         "de": "Optionaler Cursor der vorherigen Seite"
       },
-      "max_length": 64
+      "max_length": 67
+    },
+    {
+      "type": 3,
+      "name": "filter",
+      "description": "Filter actions by outcome",
+      "description_localizations": {
+        "fr": "Filtrer les actions par résultat",
+        "de": "Aktionen nach Ergebnis filtern"
+      },
+      "choices": [
+        {
+          "name": "Unknown outcomes only",
+          "name_localizations": {
+            "fr": "Résultats inconnus uniquement",
+            "de": "Nur unbekannte Ergebnisse"
+          },
+          "value": "unknown"
+        }
+      ]
     }
   ]
 }

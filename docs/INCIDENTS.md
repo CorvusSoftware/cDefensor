@@ -73,6 +73,14 @@ Les commandes `cdefensor-audit`, `cdefensor-role-audit` et l’opération `audit
 
 La projection n'ajoute pas de données ni de rétention : l'expiration logique est respectée même avant la purge périodique, et les effets non résolus restent visibles. Ce n'est pas un journal append-only de toutes les transitions, ni un audit exhaustif de Discord, ni une preuve d'attribution. Aucun nouveau privilège, migration ou appel de modération. La purge des sauvegardes et les politiques de conservation en production restent ouvertes.
 
+### Retrouver les actions dont le résultat est inconnu
+
+Après enregistrement de la commande mise à jour dans un environnement autorisé, le propriétaire peut utiliser `/cdefensor-audit filter:unknown`. La réponse éphémère présente les timeouts `unknown` et les restrictions de salon `apply_unknown` ou `release_unknown`. Les demandes en attente de confirmation et les restrictions dont l’application est confirmée sont exclues. Une action reste visible tant que son résultat est inconnu, y compris au-delà de 24 h.
+
+La vue présente cinq actions par page, de la plus récente à la plus ancienne. Pour continuer, conserver `filter:unknown` et fournir le curseur affiché. Les curseurs de l’historique complet et de la vue filtrée sont distincts. Une action réconciliée quitte cette vue. Omettre le filtre pour consulter l’historique complet.
+
+Pour examiner une action, reprendre son UUID avec `/cdefensor-timeout operation:status id:<UUID>` ou `/cdefensor-quarantine operation:status id:<UUID>`. Un résultat inconnu ne prouve ni le succès ni l’échec de l’action. La consultation du journal local ne relance aucune action et ne déclenche aucune réconciliation.
+
 ## Gravité indicative et priorité des revues (M03)
 
 La migration 010 conserve la gravité indicative du signal d'arrivée avec les preuves de seuil et de fenêtre existantes. Rust classe uniquement un franchissement valide : elevated si au moins dix membres distincts ont été observés et si leur nombre est au moins égal à la durée de la fenêtre en secondes ; moderate sinon. C'est une heuristique initiale de tri non calibrée, pas une mesure de dommage, une probabilité de raid ou une sanction. Les anciennes observations restent unclassified. La gravité est fixée lors de la décision, sans recalcul après changement de politique.
