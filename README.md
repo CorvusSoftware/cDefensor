@@ -90,7 +90,7 @@ CDEFENSOR_DATA_DIR="$(mktemp -d)" npm run check:storage --prefix apps/gateway
 node --test tests/integration/storage.test.mjs
 ```
 
-Sans CDEFENSOR_DATA_DIR, le chemin cible est /data. Les tests utilisent uniquement des répertoires temporaires. La contention d'écriture échoue immédiatement ; cette garantie ne constitue pas un verrou de processus unique. Le cycle de vie Discord reste à implémenter avant le démarrage du bot. Ne pas exécuter une migration sur des données de production sans autorisation et sauvegarde.
+Sans CDEFENSOR_DATA_DIR, le chemin cible est /data. Les tests utilisent uniquement des répertoires temporaires. La contention d'écriture échoue immédiatement ; cette garantie ne constitue pas un verrou de processus unique. Le cycle de vie Discord est introduit dans la tranche suivante. Ne pas exécuter une migration sur des données de production sans autorisation et sauvegarde.
 
 ## Préparation du Gateway (M02)
 
@@ -104,3 +104,9 @@ Tests sur répertoire temporaire, sans token réel :
 npm run build --prefix apps/gateway
 node --test tests/integration/storage.test.mjs tests/integration/gateway-startup.test.mjs
 ```
+
+## Runtime Discord (M02)
+
+Discord.js 14.28.1 (Apache-2.0, Node compatible, release du 3 novembre 2026) est la seule nouvelle dépendance directe, nécessaire au protocole Gateway Discord. Un shard, intent Guilds uniquement ; aucun intent privilégié, commande ou sanction. Le Gateway enregistre les IDs connus à la disponibilité et lors des nouvelles adhésions à un serveur, sans effacer l'historique à la déconnexion. Les logs de santé sont des codes fixes, sans détails d'erreur ni token. La reconnexion est gérée par Discord.js ; une indisponibilité de 60 secondes déclenche l'arrêt. SIGINT/SIGTERM déclenchent la fermeture, bornée à 10 secondes ; le login en vol doit se terminer avant destroy, en cas d'échec, le processus se termine sans libérer prématurément le verrou. Les tests simulent les événements du client et n'utilisent aucun réseau ni token réel.
+
+Après installation verrouillée et compilation, npm run start --prefix apps/gateway lance une connexion réelle si DISCORD_TOKEN est fourni. Ne pas l'exécuter sur un serveur réel sans autorisation explicite. Le test ciblé est node --test tests/integration/discord-lifecycle.test.mjs. Le traitement des événements de sécurité, la backpressure métier, l'autorisation et les permissions restent hors de cette tranche.
