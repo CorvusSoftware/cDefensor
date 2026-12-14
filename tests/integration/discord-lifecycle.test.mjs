@@ -53,9 +53,13 @@ test("ready, reconnect, resume and shutdown preserve guild registration", async 
   s.client.guilds.cache.set("18446744073709551615", { id: "18446744073709551615" });
   s.setReady(true);
   s.client.emit(Events.ShardResume, 0, 1);
+  s.setReady(false);
+  s.client.emit(Events.ShardReconnecting, 0);
+  s.setReady(true);
+  s.client.emit(Events.ShardReady, 0, new Set());
   s.controller.abort();
   await done;
-  assert.deepEqual(s.states, ["STARTING", "READY", "DEGRADED", "READY", "STOPPING", "STOPPED"]);
+  assert.deepEqual(s.states, ["STARTING", "READY", "DEGRADED", "READY", "DEGRADED", "READY", "STOPPING", "STOPPED"]);
   assert.ok(s.destroyed() > 0);
   const storage = openStorage(s.dataDirectory);
   try {
@@ -92,6 +96,7 @@ test("shutdown retains reservation while login is still pending", async (t) => {
   s.controller.abort();
   await new Promise((resolve) => setImmediate(resolve));
   assert.throws(() => openStorage(s.dataDirectory), { message: "STORAGE_LOCK_UNAVAILABLE" });
+  assert.equal(s.destroyed(), 0);
   finish("synthetic-only");
   await done;
   openStorage(s.dataDirectory).close();

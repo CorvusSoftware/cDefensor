@@ -35,7 +35,7 @@ jobs:
         run: |
           tool="$RUNNER_TEMP/cdefensor-gitleaks"
           mkdir -p "$tool"
-          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --max-time 120 \
             https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
             -o "$tool/gitleaks.tar.gz"
           printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$tool/gitleaks.tar.gz" | sha256sum --check
@@ -52,13 +52,6 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Resolve Discord dependency lockfile
-        working-directory: apps/gateway
-        run: |
-          npm install --package-lock-only --ignore-scripts
-          echo "DISCORD_LOCK_BEGIN"
-          cat package-lock.json
-          echo "DISCORD_LOCK_END"
       - name: Install TypeScript compiler
         run: npm ci --prefix apps/gateway --ignore-scripts
       - name: Compile TypeScript
@@ -103,7 +96,7 @@ jobs:
         shell: bash
         run: |
           tool="$RUNNER_TEMP/cdefensor-osv-scanner"
-          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --max-time 120 \
             https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64 \
             -o "$tool"
           printf '%s  %s\n' 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8' "$tool" | sha256sum --check

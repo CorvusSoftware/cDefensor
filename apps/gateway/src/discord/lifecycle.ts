@@ -80,6 +80,7 @@ export async function runGateway(
   try {
     client.on(Events.ClientReady, ready);
     client.on(Events.ShardResume, ready);
+    client.on(Events.ShardReady, ready);
     client.on(Events.ShardReconnecting, degraded);
     client.on(Events.ShardDisconnect, degraded);
     client.on(Events.ShardError, degraded);
@@ -95,10 +96,9 @@ export async function runGateway(
     }
     const failure = await stopped;
     setHealth("STOPPING");
-    // Login may be in flight. Do not release the reservation until it has settled
-    // and a final destroy has completed.
+    // Login may still create a connection. Wait for it before destroy; on timeout
+    // the owning process must exit without releasing the storage reservation.
     await within((async () => {
-      await client.destroy();
       await login;
       await client.destroy();
     })(), shutdownTimeoutMs);
@@ -111,6 +111,7 @@ export async function runGateway(
     // Keep an error listener on the owned client to absorb late library errors.
     client.off(Events.ClientReady, ready);
     client.off(Events.ShardResume, ready);
+    client.off(Events.ShardReady, ready);
     client.off(Events.ShardReconnecting, degraded);
     client.off(Events.ShardDisconnect, degraded);
     client.off(Events.ShardError, degraded);
