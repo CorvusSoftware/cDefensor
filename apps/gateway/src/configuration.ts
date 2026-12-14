@@ -1,4 +1,5 @@
 import { isAbsolute, parse, resolve } from "node:path";
+import { isSnowflake } from "./identifiers.js";
 
 export function validateDataDirectory(directory: string): string {
   if (!isAbsolute(directory) || directory.includes("\0") || resolve(directory) === parse(directory).root) {
@@ -13,5 +14,7 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv) {
   if (!token || token.length > 512 || /[^!-~]/.test(token)) {
     throw new Error("INVALID_DISCORD_TOKEN");
   }
-  return { token, dataDirectory: validateDataDirectory(env.CDEFENSOR_DATA_DIR ?? "/data") };
+  const manualTimeoutGuild = env.CDEFENSOR_MANUAL_TIMEOUT_GUILD;
+  if (manualTimeoutGuild !== undefined && !isSnowflake(manualTimeoutGuild)) throw new Error("INVALID_TIMEOUT_GUILD");
+  return { token, dataDirectory: validateDataDirectory(env.CDEFENSOR_DATA_DIR ?? "/data"), manualTimeoutGuild };
 }

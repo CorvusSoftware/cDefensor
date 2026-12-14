@@ -60,7 +60,7 @@ function memberFrom(value: unknown, id: string, guildId: string, roles: Map<stri
 // This is a read-only hierarchy assessment, never authorization for a mutation.
 export async function inspectMemberAccess(
   rest: REST, guildId: string, actorId: string, targetId: string, botId: string, signal: AbortSignal,
-  timeoutExempt?: (roleIds: readonly string[]) => boolean,
+  timeoutExempt?: (roleIds: readonly string[], target: unknown) => boolean,
 ): Promise<Access> {
   if (![guildId, actorId, targetId, botId].every(snowflake)) throw new Error("INVALID_ACCESS_CONTEXT");
   signal.throwIfAborted();
@@ -99,7 +99,7 @@ export async function inspectMemberAccess(
   else if (tier !== "OWNER" && (actor.permissions & moderate) === 0n) timeout = "CALLER_PERMISSION";
   else if ((bot.permissions & moderate) === 0n) timeout = "BOT_PERMISSION";
   else if ((target.permissions & PermissionFlagsBits.Administrator) !== 0n) timeout = "TARGET_ADMIN";
-  else if (timeoutExempt(target.roleIds)) timeout = "TRUSTED";
+  else if (timeoutExempt(target.roleIds, rawTarget)) timeout = "TRUSTED";
   else timeout = "PREREQUISITES_MET";
   return { tier, hierarchy, timeout };
 }

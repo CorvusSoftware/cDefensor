@@ -1,0 +1,94 @@
+{
+  "name": "cdefensor-timeout",
+  "description": "Owner-confirmed 60-second timeout after independent review",
+  "description_localizations": {
+    "fr": "Timeout de 60 secondes confirmé par le propriétaire après revue",
+    "de": "60-Sekunden-Timeout nach Bestätigung durch den Eigentümer"
+  },
+  "type": 1,
+  "default_member_permissions": "8",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 3,
+      "name": "operation",
+      "description": "Prepare, confirm, inspect or reconcile",
+      "description_localizations": {
+        "fr": "Préparer, confirmer, consulter ou réconcilier",
+        "de": "Vorbereiten, bestätigen, prüfen oder abgleichen"
+      },
+      "required": true,
+      "choices": [
+        {
+          "name": "Prepare",
+          "value": "prepare",
+          "name_localizations": {
+            "fr": "Préparer",
+            "de": "Vorbereiten"
+          }
+        },
+        {
+          "name": "Confirm",
+          "value": "confirm",
+          "name_localizations": {
+            "fr": "Confirmer",
+            "de": "Bestätigen"
+          }
+        },
+        {
+          "name": "Status",
+          "value": "status",
+          "name_localizations": {
+            "fr": "État",
+            "de": "Status"
+          }
+        },
+        {
+          "name": "Reconcile",
+          "value": "reconcile",
+          "name_localizations": {
+            "fr": "Réconcilier",
+            "de": "Abgleichen"
+          }
+        }
+      ]
+    },
+    {
+      "type": 3,
+      "name": "id",
+      "description": "Incident UUID for prepare; action UUID otherwise",
+      "description_localizations": {
+        "fr": "UUID d'incident pour préparer ; UUID d'action sinon",
+        "de": "Vorfall-UUID für Vorbereitung; sonst Aktions-UUID"
+      },
+      "required": true,
+      "min_length": 36,
+      "max_length": 36
+    },
+    {
+      "type": 3,
+      "name": "member",
+      "description": "Exact member ID for prepare",
+      "description_localizations": {
+        "fr": "ID exact du membre pour préparer",
+        "de": "Exakte Mitglieds-ID für Vorbereitung"
+      },
+      "min_length": 1,
+      "max_length": 20
+    },
+    {
+      "type": 5,
+      "name": "verified",
+      "description": "Confirm an independently verified violation (confirm only)",
+      "description_localizations": {
+        "fr": "Confirmer une infraction vérifiée indépendamment (confirmation)",
+        "de": "Unabhängig geprüften Verstoß bestätigen (nur Bestätigung)"
+      }
+    }
+  ]
+}
