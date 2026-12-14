@@ -1,5 +1,6 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
-import type { GuildMember } from "discord.js";
+import type { GuildMember, Interaction } from "discord.js";
+import { handleAccess } from "../commands/access.js";
 import { normalizeMemberJoined } from "./member-joined.js";
 import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
@@ -40,6 +41,8 @@ export async function runGateway(
   const storage = openStorage(config.dataDirectory);
   let health: Health = "STARTING";
   let stopping = false;
+  let accessTask: Promise<void> | undefined;
+  let accessAbort: AbortController | undefined;
   const pending: ReturnType<typeof normalizeMemberJoined>[] = [];
   let scheduled: ReturnType<typeof setImmediate> | undefined;
   function clearPending(): void {
@@ -53,6 +56,7 @@ export async function runGateway(
   function stop(failure: string | null): void {
     if (stopping) return;
     stopping = true;
+    accessAbort?.abort();
     clearPending();
     clearTimeout(timer);
     finish(failure);
@@ -79,6 +83,7 @@ export async function runGateway(
   }
   function degraded(): void {
     if (stopping) return;
+    accessAbort?.abort();
     clearPending();
     setHealth("DEGRADED");
     armDeadline();
@@ -123,6 +128,18 @@ export async function runGateway(
       stop("MEMBER_EVENT_REJECTED");
     }
   }
+  function interactionCreated(interaction: Interaction): void {
+    if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
+        interaction.commandName !== "cdefensor-access" || !interaction.guildId) return;
+    const guildId = interaction.guildId;
+    const current = () => !stopping && health === "READY" && client.isReady() &&
+      client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
+    const controller = new AbortController();
+    accessAbort = controller;
+    accessTask = handleAccess(interaction, controller.signal, current)
+      .catch(() => { /* An interaction failure cannot authorize an action. */ })
+      .finally(() => { accessTask = undefined; accessAbort = undefined; });
+  }
   const abort = () => stop(null);
   const invalidated = () => stop("DISCORD_INVALIDATED");
   let login: Promise<unknown> | undefined;
@@ -137,6 +154,7 @@ export async function runGateway(
     client.on(Events.Invalidated, invalidated);
     client.on(Events.GuildCreate, guildCreated);
     client.on(Events.GuildMemberAdd, memberJoined);
+    client.on(Events.InteractionCreate, interactionCreated);
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
     if (signal.aborted) stop(null);
@@ -150,6 +168,7 @@ export async function runGateway(
     // the owning process must exit without releasing the storage reservation.
     await within((async () => {
       await login;
+      await accessTask;
       await client.destroy();
     })(), shutdownTimeoutMs);
     storage.close();
@@ -169,5 +188,6 @@ export async function runGateway(
     client.off(Events.Invalidated, invalidated);
     client.off(Events.GuildCreate, guildCreated);
     client.off(Events.GuildMemberAdd, memberJoined);
+    client.off(Events.InteractionCreate, interactionCreated);
   }
 }
