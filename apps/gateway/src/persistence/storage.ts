@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { validateDataDirectory } from "../configuration.js";
 import { isSnowflake } from "../identifiers.js";
+import { memberEventJournal } from "./member-events.js";
 
 const MIGRATIONS = [
   new URL("../../../../database/migrations/001_guilds.sql", import.meta.url),
   new URL("../../../../database/migrations/002_guild_exemptions.sql", import.meta.url),
   new URL("../../../../database/migrations/003_member_policies.sql", import.meta.url),
+  new URL("../../../../database/migrations/004_member_events.sql", import.meta.url),
 ];
 type RaidMode = "disabled" | "observe";
 function isRaidMode(value: unknown): value is RaidMode {
@@ -72,7 +74,7 @@ function openGuildStorage(directory: string) {
         if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) {
           throw new Error("UNRECOGNIZED_DATABASE");
         }
-      } else if (version !== 1 && version !== 2 && version !== 3) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
         throw new Error("UNSUPPORTED_SCHEMA_VERSION");
       }
       // Only fixed versioned files are executed, in one transaction.
@@ -81,7 +83,7 @@ function openGuildStorage(directory: string) {
         if (!migration) throw new Error("UNSUPPORTED_SCHEMA_VERSION");
         db.exec(readFileSync(migration, "utf8"));
       }
-      db.exec("PRAGMA user_version = 3");
+      db.exec("PRAGMA user_version = 4");
       if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("STORAGE_INTEGRITY_FAILED");
       if (db.prepare("SELECT 1 FROM guilds LEFT JOIN member_policies USING (guild_id) WHERE policy_revision IS NULL LIMIT 1").get()) {
         throw new Error("STORAGE_INTEGRITY_FAILED");
@@ -129,6 +131,7 @@ function openGuildStorage(directory: string) {
       return decodePolicy(guildId, readPolicy.get(guildId));
     }
     return {
+      ...memberEventJournal(db, getMemberPolicy),
       getMemberPolicy,
       setMemberPolicy(guildId: string, expectedRevision: number, mode: string, threshold: number, window: number) {
         if (!isSnowflake(guildId) || !integerIn(expectedRevision, 1, Number.MAX_SAFE_INTEGER) ||

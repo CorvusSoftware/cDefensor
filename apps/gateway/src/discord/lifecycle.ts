@@ -43,6 +43,7 @@ export async function runGateway(
   const storage = openStorage(config.dataDirectory);
   let health: Health = "STARTING";
   let stopping = false;
+  let retentionTimer: ReturnType<typeof setInterval> | undefined;
   let accessTask: Promise<void> | undefined;
   let accessAbort: AbortController | undefined;
   const pending: ReturnType<typeof normalizeMemberJoined>[] = [];
@@ -58,6 +59,7 @@ export async function runGateway(
   function stop(failure: string | null): void {
     if (stopping) return;
     stopping = true;
+    clearInterval(retentionTimer);
     accessAbort?.abort();
     clearPending();
     clearTimeout(timer);
@@ -105,8 +107,9 @@ export async function runGateway(
         if (!client.guilds.cache.get(event.guild_id)?.available || !storage.hasGuild(event.guild_id)) {
           throw new Error("EVENT_CONTEXT_UNAVAILABLE");
         }
-        // This slice validates only. A successful response is not a decision.
+        // Persist only validated observations. Neither a record nor a duplicate is a decision.
         validateMemberJoined(guard, event);
+        storage.recordMemberJoined(event);
       } catch {
         setHealth("DEGRADED");
         stop("MEMBER_EVENT_REJECTED");
@@ -164,6 +167,10 @@ export async function runGateway(
     client.on(Events.InteractionCreate, interactionCreated);
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
+    retentionTimer = setInterval(() => {
+      try { storage.purgeMemberEvents(); }
+      catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
+    }, 60_000);
     if (signal.aborted) stop(null);
     if (!stopping) {
       armDeadline();
@@ -182,6 +189,7 @@ export async function runGateway(
     setHealth("STOPPED");
     if (failure) throw new Error(failure);
   } finally {
+    clearInterval(retentionTimer);
     clearPending();
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
