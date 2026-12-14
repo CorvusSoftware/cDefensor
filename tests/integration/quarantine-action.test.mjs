@@ -53,7 +53,7 @@ function setup(t, before = null) {
     const interaction = { inGuild: () => true, guildId: guild, user: { id: options.actor ?? owner }, locale: "en",
       client: { user: { id: bot }, rest },
       options: { getString: name => ({ operation, id: operation === "list" ? null : plan.plan_id })[name],
-        getBoolean: () => ["apply","release"].includes(operation) ? options.verified ?? true : null },
+        getBoolean: () => ["apply","release"].includes(operation) ? options.verified ?? true : options.verified ?? null },
       deferReply: async () => {}, editReply: async value => replies.push(value.content) };
     await handleQuarantineAction(interaction, storage, options.disabled ? undefined : guild, new AbortController().signal, () => true);
     return replies[0];
@@ -102,7 +102,13 @@ test("lost apply response remains unknown; matching state cannot authorize a rel
   assert.equal(s.action().status, "apply_unknown");
   assert.equal(s.writes.length, 1);
   s.raw.permission_overwrites = [];
+  await s.run("reconcile", { verified: true });
+  assert.equal(s.action().status, "apply_unknown");
+  const settled = s.action().updated_ms + 60001;
+  t.mock.method(Date, "now", () => settled);
   await s.run("reconcile");
+  assert.equal(s.action().status, "apply_unknown");
+  await s.run("reconcile", { verified: true });
   assert.equal(s.action().status, "reconciled");
   assert.equal(s.writes.length, 1);
 });
@@ -117,6 +123,10 @@ test("lost release response is not replayed; original state closes by read-only 
   await s.run("release");
   assert.equal(s.writes.length, 2);
   await s.run("reconcile");
+  assert.equal(s.action().status, "release_unknown");
+  const settled = s.action().updated_ms + 60001;
+  t.mock.method(Date, "now", () => settled);
+  await s.run("reconcile", { verified: true });
   assert.equal(s.action().status, "reconciled");
   assert.equal(s.writes.length, 2);
 });

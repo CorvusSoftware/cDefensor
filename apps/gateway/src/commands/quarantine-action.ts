@@ -25,20 +25,20 @@ export async function handleQuarantineAction(interaction: ChatInputCommandIntera
     if (!["apply", "release", "reconcile", "status", "list"].includes(op) ||
         (op === "list" ? id !== null : !isUuidV4(id)) ||
         (op === "apply" && enabledGuild !== guildId) ||
-        (op === "apply" || op === "release" ? verified !== true : verified !== null)) throw new Error("QUARANTINE_DENIED");
+        (op === "apply" || op === "release" ? verified !== true : op === "reconcile" ? verified === false : verified !== null)) throw new Error("QUARANTINE_DENIED");
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
     const actor = interaction.user.id, rest = interaction.client.rest;
     if (!await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("QUARANTINE_DENIED");
     if (op === "list") {
       const rows = storage.listQuarantineActions(guildId);
-      content = (rows.length ? rows.map(row => row.action_id + " | " + language[row.status]).join("\n") : language.empty) + "\n" + language.scope;
+      content = (rows.length ? rows.map(row => row.action_id + " | " + (row.status === "apply_unknown" ? "?" : row.status === "applied" ? "+" : "-")).join("\n") : language.empty) + "\n? = " + language.apply_unknown + " | + = " + language.applied + " | - = " + language.release_unknown + "\n" + language.scope;
     } else if (isUuidV4(id)) {
       let row = op === "apply" ? await applyQuarantine(rest, storage, guildId, id, actor, bot.id, bounded, current) :
         storage.getQuarantineAction(guildId, id);
       if (!row) throw new Error("QUARANTINE_DENIED");
       let note = "";
       if (op === "release" || op === "reconcile") {
-        const result = await reviewQuarantine(rest, storage, row, actor, bot.id, op === "release", bounded, current);
+        const result = await reviewQuarantine(rest, storage, row, actor, bot.id, op === "release", verified === true, bounded, current);
         row = result.row;
         if (result.observation) note = language[result.observation];
       }

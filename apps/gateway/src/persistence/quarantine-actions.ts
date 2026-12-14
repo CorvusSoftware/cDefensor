@@ -9,6 +9,7 @@ function decode(row: Record<string, unknown> | undefined) {
       !isSnowflake(row.channel_id) || !isSnowflake(row.member_id) || !isSnowflake(row.applied_by) ||
       typeof row.joined_at !== "string" || row.joined_at.length !== 24 ||
       !Number.isFinite(Date.parse(row.joined_at)) || new Date(row.joined_at).toISOString() !== row.joined_at ||
+      typeof row.updated_ms !== "number" || !Number.isSafeInteger(row.updated_ms) ||
       typeof row.policy_revision !== "number" || !Number.isSafeInteger(row.policy_revision) || row.policy_revision < 1 ||
       (row.status !== "apply_unknown" && row.status !== "applied" && row.status !== "release_unknown" &&
        row.status !== "released" && row.status !== "failed" && row.status !== "reconciled")) {
@@ -25,7 +26,7 @@ function decode(row: Record<string, unknown> | undefined) {
   }
   return { action_id: row.action_id, guild_id: row.guild_id, channel_id: row.channel_id,
     member_id: row.member_id, joined_at: row.joined_at, policy_revision: row.policy_revision,
-    status: row.status as State, ...plan };
+    status: row.status as State, updated_ms: row.updated_ms, ...plan };
 }
 export type QuarantineAction = ReturnType<typeof decode>;
 

@@ -80,10 +80,10 @@
     {
       "type": 5,
       "name": "verified",
-      "description": "Confirm independently verified violation or reviewed release",
+      "description": "Confirm verified violation, reviewed release or resolved uncertainty",
       "description_localizations": {
-        "fr": "Confirmer une infraction vérifiée ou une libération examinée",
-        "de": "Unabhängig geprüften Verstoß oder Aufhebung bestätigen"
+        "fr": "Confirmer une infraction, une libération ou une incertitude résolue",
+        "de": "Geprüften Verstoß, Aufhebung oder geklärte Unsicherheit bestätigen"
       }
     }
   ]

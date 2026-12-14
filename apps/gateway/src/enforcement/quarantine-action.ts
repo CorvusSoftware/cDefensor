@@ -52,12 +52,16 @@ export async function applyQuarantine(rest: REST, storage: Storage, guildId: str
 }
 
 export async function reviewQuarantine(rest: REST, storage: Storage, row: QuarantineAction, actor: string,
-  bot: string, release: boolean, signal: AbortSignal, current: () => boolean) {
+  bot: string, release: boolean, verified: boolean, signal: AbortSignal, current: () => boolean) {
   if (!["apply_unknown", "applied", "release_unknown"].includes(row.status)) return { row, observation: null };
   const live = await inspectQuarantinePreview(rest, row.guild_id, row.channel_id, row.member_id, actor, bot, signal);
   signal.throwIfAborted();
   if (!current() || !live.rootChannel || live.joinedAt !== row.joined_at) throw new Error("QUARANTINE_CONTEXT_CHANGED");
   if (sameOverwrite(live.before, row.before)) {
+    // A read just after a transport failure cannot exclude a late external effect.
+    if (row.status !== "applied" && (release || !verified || Date.now() < row.updated_ms + 60000)) {
+      return { row, observation: "original" as const };
+    }
     return { row: storage.finishQuarantineAction(row.guild_id, row.action_id, actor, "reconciled"), observation: "original" as const };
   }
   if (!sameOverwrite(live.before, row.planned)) return { row, observation: "conflict" as const };
