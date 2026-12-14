@@ -98,7 +98,7 @@ jobs:
           printf '%s  %s\n' 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8' "$tool" | sha256sum --check
           chmod 700 "$tool"
           status=0
-          "$tool" scan source --no-call-analysis=go --format=json --all-packages \
+          "$tool" scan source --config=tools/recovery/osv-scanner.toml --no-call-analysis=go --format=json --all-packages \
             --lockfile=apps/gateway/package-lock.json \
             --lockfile=engines/guard/Cargo.lock \
             --lockfile=tests/contracts/requirements.txt \
@@ -117,6 +117,7 @@ jobs:
           results = report["results"]
           packages = [entry["package"] for result in results for entry in result["packages"]]
           version = subprocess.check_output(["go", "env", "GOVERSION"], text=True).strip().removeprefix("go")
+          print("Go packages in OSV report:", [(p["name"], p["version"]) for p in packages if p["ecosystem"] == "Go"])
           if not any(p["ecosystem"] == "Go" and p["name"] == "stdlib"
                      and p["version"].removeprefix("v") == version for p in packages):
               raise SystemExit("OSV report does not include the active Go standard library")

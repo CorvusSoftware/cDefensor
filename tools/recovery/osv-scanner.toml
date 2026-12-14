@@ -1,0 +1,2 @@
+# The CI pins the actual Go toolchain and checks its version in the report.
+ScanGoModVersion = true
