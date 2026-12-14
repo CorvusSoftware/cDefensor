@@ -2,8 +2,16 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { validateDataDirectory } from "../configuration.js";
+import { isSnowflake } from "../identifiers.js";
 
-const MIGRATION = new URL("../../../../database/migrations/001_guilds.sql", import.meta.url);
+const MIGRATIONS = [
+  new URL("../../../../database/migrations/001_guilds.sql", import.meta.url),
+  new URL("../../../../database/migrations/002_guild_exemptions.sql", import.meta.url),
+];
+export type ExemptionKind = "member" | "role" | "channel";
+export function isExemptionKind(value: unknown): value is ExemptionKind {
+  return value === "member" || value === "role" || value === "channel";
+}
 
 export function openStorage(directory: string) {
   directory = validateDataDirectory(directory);
@@ -55,11 +63,16 @@ function openGuildStorage(directory: string) {
         if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) {
           throw new Error("UNRECOGNIZED_DATABASE");
         }
-        db.exec(readFileSync(MIGRATION, "utf8"));
-        db.exec("PRAGMA user_version = 1");
-      } else if (version !== 1) {
+      } else if (version !== 1 && version !== 2) {
         throw new Error("UNSUPPORTED_SCHEMA_VERSION");
       }
+      // Only fixed versioned files are executed, in one transaction.
+      for (let index = Number(version); index < MIGRATIONS.length; index++) {
+        const migration = MIGRATIONS[index];
+        if (!migration) throw new Error("UNSUPPORTED_SCHEMA_VERSION");
+        db.exec(readFileSync(migration, "utf8"));
+      }
+      db.exec("PRAGMA user_version = 2");
       if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("STORAGE_INTEGRITY_FAILED");
       db.exec("COMMIT");
     } catch (error) {
@@ -68,7 +81,34 @@ function openGuildStorage(directory: string) {
     }
     const insert = db.prepare("INSERT INTO guilds (guild_id) VALUES (?) ON CONFLICT(guild_id) DO NOTHING");
     const find = db.prepare("SELECT guild_id FROM guilds WHERE guild_id = ?");
+    const exemption = db.prepare("SELECT 1 FROM guild_exemptions WHERE guild_id = ? AND subject_kind = ? AND subject_id = ?");
+    const addExemption = db.prepare(`
+      INSERT INTO guild_exemptions (guild_id, subject_kind, subject_id)
+      SELECT ?, ?, ? WHERE (SELECT count(*) FROM guild_exemptions WHERE guild_id = ?) < 256
+      ON CONFLICT(guild_id, subject_kind, subject_id) DO NOTHING
+    `);
+    const removeExemption = db.prepare("DELETE FROM guild_exemptions WHERE guild_id = ? AND subject_kind = ? AND subject_id = ?");
+    function checkExemptionKey(guildId: string, kind: ExemptionKind, id: string): void {
+      if (!isSnowflake(guildId) || !isSnowflake(id) || !isExemptionKind(kind) ||
+          (kind === "role" && id === guildId) || !find.get(guildId)) {
+        throw new Error("INVALID_EXEMPTION_KEY");
+      }
+    }
     return {
+      hasExemption(guildId: string, kind: ExemptionKind, id: string): boolean {
+        checkExemptionKey(guildId, kind, id);
+        return exemption.get(guildId, kind, id) !== undefined;
+      },
+      setExemption(guildId: string, kind: ExemptionKind, id: string, enabled: boolean): void {
+        checkExemptionKey(guildId, kind, id);
+        if (typeof enabled !== "boolean") throw new Error("INVALID_EXEMPTION_KEY");
+        if (!enabled) {
+          removeExemption.run(guildId, kind, id);
+          return;
+        }
+        addExemption.run(guildId, kind, id, guildId);
+        if (!exemption.get(guildId, kind, id)) throw new Error("EXEMPTION_LIMIT");
+      },
       registerGuild(guildId: string): void {
         if (typeof guildId !== "string") throw new Error("INVALID_GUILD_ID");
         insert.run(guildId);

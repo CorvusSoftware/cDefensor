@@ -122,3 +122,16 @@ File FIFO globale de 256 événements normalisés, traitement synchrone Rust par
 La commande cdefensor-access est une consultation, jamais une autorisation de sanction. Sa définition Discord se trouve dans apps/gateway/src/commands/cdefensor-access.json ; elle n'est pas enregistrée automatiquement. L'enregistrement sur un serveur de test requiert une autorisation explicite. Le Gateway vérifie le serveur courant et sa disponibilité, relit par REST le serveur, ses rôles et le membre appelant, puis seulement si autorisé le membre ciblé et le bot. La hiérarchie compare la position et, à égalité, l'ID exact (le plus petit est supérieur), avec @everyone en bas. Le propriétaire, le demandeur et le bot sont protégés comme cibles. Les trois tiers owner, Administrator et ManageGuild n'accordent aucun droit de mutation dans cette tranche. Les lectures ne sont pas un snapshot atomique Discord ; toute future action doit revalider ses propres conditions.
 
 Réponse éphémère, catalogue fr/en/de, aucune donnée brute dans les erreurs. Une seule consultation active globalement ; les interactions supplémentaires ne sont pas mises en file ni acquittées. Les lectures REST ont un budget de 5 secondes après acquittement ; déconnexion et arrêt annulent la consultation et interdisent une réponse tardive, la fermeture attend le traitement en vol dans le délai existant. Une interaction non acquittée ou interrompue peut afficher un échec Discord. Les listes de confiance, permissions propres à chaque sanction et enregistrement des commandes restent hors de cette tranche.
+
+## Exemptions de sécurité (M02)
+
+La migration 002_guild_exemptions ajoute une clé composite guild_id/subject_kind/subject_id et une clé étrangère vers guilds. Elle conserve les données v1 et s'exécute dans la transaction de migration. Maximum 256 entrées par serveur, ajout/retrait idempotents, aucun cache métier. Le rôle @everyone est interdit. Les entrées des autres serveurs ne sont jamais consultées implicitement.
+
+La définition cdefensor-exemptions.json permet add, remove et status sur member, role ou channel (ID textuel exact). Par choix conservateur, le propriétaire seul est autorisé, même si un administrateur voit la commande. Chaque opération relit le propriétaire actuel ; un ajout vérifie aussi l'existence de la cible dans le serveur puis relit le propriétaire. Les salons textuels, annonces, forums, médias et fils sont acceptés par ID exact, sans héritage. Un retrait de référence périmée ne nécessite pas que la cible existe encore. L'absence de réponse REST fiable ou une annulation avant écriture bloque la modification. Les lectures Discord ne sont pas atomiques. Une modification SQLite réussie reste durable même si la réponse Discord échoue.
+
+Les membres et rôles de confiance serviront aux exemptions de sanctions, jamais à l'octroi de permissions ni à l'annulation des corrections autorisées ; les salons seront pris en compte uniquement par les politiques de contenu appropriées. Dans cette tranche, les exemptions sont enregistrées et consultables, aucune protection ne les applique encore. La commande n'est pas enregistrée automatiquement. Aucun appel Discord réel dans les tests.
+
+```sh
+npm run build --prefix apps/gateway
+node --test tests/integration/storage.test.mjs tests/integration/exemptions.test.mjs
+```
