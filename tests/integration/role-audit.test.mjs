@@ -423,3 +423,67 @@ test("role audit command advertises member priority with an optional cursor and 
   assert.equal(option("id").required, false);
   assert.equal(option("cursor").max_length, 64);
 });
+
+test("grant context scopes sensitive changes to the retained guild, role and policy revision", t => {
+  const storage = setup(t).storage();
+  storage.setMemberPolicy(other, 1, "observe", 2, 60);
+  const write = (g, r, offset, severity = "critical") =>
+    storage.recordRolePermissionChange(g, r, "0", "8", () => severity, observed + offset);
+  storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed,
+    { mask: "8", classify: () => "critical" });
+  const id = storage.listMemberRoleObservations(guild, memberId, now)[0].observation_id;
+  write(guild, role, -3);
+  write(guild, role, -1);
+  write(other, role, -2);
+  write(guild, "43", -2);
+  write(guild, role, -2, "other");
+  write(guild, role, now - observed + 1);
+  storage.setMemberPolicy(guild, 2, "observe", 3, 60);
+  write(guild, role, 0);
+  assert.throws(() => storage.getRoleGrantContext(other, id, now));
+  const read = time => storage.getRoleGrantContext(guild, id, time).changes.map(row => row.observed_ms - observed);
+  assert.deepEqual(read(now), [-1, -3]);
+  assert.deepEqual(read(observed + 86400000 - 3), [-1, now - observed + 1]);
+  assert.throws(() => read(observed + 86400000));
+  for (const direction of ["remove", "add"]) {
+    storage.recordMemberRoleChange(guild, memberId, role, joined, direction, observed + 10);
+    const row = storage.listMemberRoleObservations(guild, memberId, now).find(x => x.direction === direction && x.role_mask === null);
+    assert.equal(storage.getRoleGrantContext(guild, row.observation_id, now), null);
+  }
+});
+
+test("context-member returns five closest matches privately and denies stale ownership or invalid evidence", async t => {
+  const storage = setup(t).storage();
+  const definition = JSON.parse(readFileSync(new URL("../../apps/gateway/src/commands/cdefensor-role-audit.json", import.meta.url), "utf8"));
+  assert.ok(definition.options[0].choices.some(choice => choice.value === "context-member"));
+  storage.recordMemberRoleChange(guild, memberId, role, joined, "add", observed,
+    { mask: "8", classify: () => "critical" });
+  const id = storage.listMemberRoleObservations(guild, memberId, now)[0].observation_id;
+  for (let i = 1; i <= 7; i++) storage.recordRolePermissionChange(guild, role, "0", "8", () => "critical", observed - i);
+  async function run({ transfer = false, actor = owner, match = true, cursor = null, locale = "fr" } = {}) {
+    const replies = [], requests = [];
+    const interaction = { guildId: guild, inGuild: () => true, user: { id: actor }, locale,
+      client: { user: { id: bot }, rest: { async get(path) {
+        requests.push(path);
+        return { id: guild, owner_id: transfer && requests.length === 2 ? "99" : owner };
+      } } }, options: { getString: name => ({ operation: "context-member", id, cursor })[name] },
+      deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
+    await handleRoleAudit(interaction, storage, new AbortController().signal, () => true, { matchesRoleGrant: () => match });
+    assert.ok(requests.every(path => path === "/guilds/" + guild));
+    assert.equal(replies[0].flags, 64);
+    assert.deepEqual(replies[1].allowedMentions, { parse: [] });
+    assert.ok(replies[1].content.length <= 2000);
+    return replies[1].content;
+  }
+  const content = await run();
+  assert.deepEqual(content.match(/-\d+ ms/g), ["-1 ms", "-2 ms", "-3 ms", "-4 ms", "-5 ms"]);
+  assert.match(content, /cinq correspondances/);
+  assert.ok(!content.includes(memberId));
+  assert.match(await run({ match: false }), /Aucun changement/);
+  assert.match(await run({ locale: "de" }), /fünf/);
+  for (const options of [{ transfer: true }, { actor: "11" }, { cursor: "bad" }, { match: "true" }]) {
+    const reply = await run(options);
+    assert.match(reply, /refusé/);
+    assert.doesNotMatch(reply, /Signal critique/);
+  }
+});

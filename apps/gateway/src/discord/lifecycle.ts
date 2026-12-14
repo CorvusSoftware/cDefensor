@@ -243,7 +243,7 @@ export async function runGateway(
                   interaction.commandName === "cdefensor-bots" ?
                     handleBotPolicy(interaction, storage, controller.signal, current) :
                     interaction.commandName === "cdefensor-role-audit" ?
-                      handleRoleAudit(interaction, storage, controller.signal, current) :
+                      handleRoleAudit(interaction, storage, controller.signal, current, guard) :
                       handleActionAudit(interaction, storage, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })

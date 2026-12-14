@@ -70,7 +70,8 @@ test("another process is refused and OS releases reservation after SIGKILL", { t
     const storage = openStorage(process.argv[1]);
     storage.registerGuild("9007199254740993");
     console.log("READY");
-    setInterval(() => {}, 1000);
+    // Keep the storage handle reachable until SIGKILL, even across garbage collection.
+    setInterval(() => storage.hasGuild("9007199254740993"), 1000);
   `, directory], { stdio: ["ignore", "pipe", "pipe"] });
   const exited = once(child, "exit");
   try {
