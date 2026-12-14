@@ -21,7 +21,8 @@ function setup(t) {
   let destroyCount = 0;
   const native = loadGuard();
   const events = [];
-  const guard = { classifyRolePermissionChange: (...args) => native.classifyRolePermissionChange(...args),
+  const guard = { matchesRoleGrant: (...args) => native.matchesRoleGrant(...args),
+    classifyRolePermissionChange: (...args) => native.classifyRolePermissionChange(...args),
     classifyRaidReview: (...args) => native.classifyRaidReview(...args),
     proposeRaidReview: (...args) => native.proposeRaidReview(...args), validateMemberJoined(payload) {
     const result = native.validateMemberJoined(payload);
@@ -507,4 +508,34 @@ test("gateway drains full deferred batches across turns within a one-second wind
     const rows = read.prepare("SELECT observed_members FROM member_observations").all();
     assert.deepEqual(rows.map(x => x.observed_members), [161]);
   } finally { read.close(); s.controller.abort(); await done; }
+});
+
+test("role grant context uses the native guard across both journals without fetching actors", async t => {
+  const s = setup(t), start = Date.now() - 120000;
+  const seed = openStorage(s.dataDirectory);
+  let id;
+  try {
+    seed.registerGuild(guildId);
+    seed.setMemberPolicy(guildId, 1, "observe", 2, 60);
+    seed.recordMemberRoleChange(guildId, "42", "43", start - 1, "add", start,
+      { mask: "8", classify: s.guard.classifyRolePermissionChange });
+    id = seed.listMemberRoleObservations(guildId, "42")[0].observation_id;
+    for (const [before, after, offset] of [["0", "8", -60000], ["8", "10", 50], ["0", "8", 10], ["0", "8", -60001]]) {
+      seed.recordRolePermissionChange(guildId, "43", before, after, s.guard.classifyRolePermissionChange, start + offset);
+    }
+  } finally { seed.close(); }
+  s.client.user = { id: "13" };
+  const done = s.run(), paths = [], replies = [];
+  readyGuild(s);
+  s.client.rest.get = async path => { paths.push(path); return { id: guildId, owner_id: "11" }; };
+  try {
+    s.client.emit(Events.InteractionCreate, { isChatInputCommand: () => true, commandName: "cdefensor-role-audit",
+      inGuild: () => true, guildId, client: s.client, user: { id: "11" }, locale: "en",
+      options: { getString: name => ({ operation: "context-member", id })[name] ?? null },
+      deferReply: async () => {}, editReply: async value => replies.push(value.content) });
+    await turn();
+    assert.deepEqual(paths, ["/guilds/" + guildId, "/guilds/" + guildId]);
+    assert.deepEqual(replies[0].match(/[+-]\d+ ms/g), ["+50 ms", "-60000 ms"]);
+    assert.match(replies[0], /do not establish cause/);
+  } finally { s.controller.abort(); await done; }
 });

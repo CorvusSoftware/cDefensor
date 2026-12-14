@@ -71,6 +71,14 @@
             "fr": "Attributions de rôles prioritaires",
             "de": "Priorisierte Rollenzuweisungen"
           }
+        },
+        {
+          "name": "Related permission changes for a role grant",
+          "value": "context-member",
+          "name_localizations": {
+            "fr": "Changements de permissions liés à un ajout de rôle",
+            "de": "Berechtigungsänderungen bei einer Rollenzuweisung"
+          }
         }
       ]
     },

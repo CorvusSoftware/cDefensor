@@ -1,5 +1,6 @@
 import { MessageFlags } from "discord.js";
 import type { ChatInputCommandInteraction } from "discord.js";
+import type { Guard } from "../orchestration/guard.js";
 import type { openStorage } from "../persistence/storage.js";
 import { isSnowflake, isUuidV4 } from "../identifiers.js";
 import { isGuildOwner } from "../permissions/access.js";
@@ -11,8 +12,14 @@ const messages = {
   de: { member: "Mitglied", role: "Rolle", critical: "Kritisches Signal", elevated: "Erhöhtes Signal", other: "Andere Änderung", unclassified: "Nicht klassifiziert", next: "Nächster Cursor", triage: "Priorität nach ausgewählten neu gewährten Rollenbits, nicht nach effektiven Mitgliedsrechten.", add: "Rolle hinzugefügt", remove: "Rolle entfernt", memberTriage: "Einstufung nach gecachten Rechten der hinzugefügten Rolle, nicht nach effektiven oder neu erworbenen Mitgliedsrechten.", memberScope: "Nur beobachtete Einzelrollenänderungen; unvollständiger Mitgliedschaftsverlauf.", denied: "Rollen-Audit nicht verfügbar oder verweigert.", empty: "Keine gespeicherten Beobachtungen.", matched: "Möglicher Treffer; Akteur-ID", self: "Eigene Bot-Aktion; ignoriert.", uncertain: "Zuordnung unsicher.", too_early: "Audit-Zeitfenster noch offen.", not_applicable: "Nicht anwendbar.", scope: "Nur beobachtete Rechteänderungen; unvollständiges Protokoll, kein Angriffsnachweis oder Sanktionsrecht." },
 };
 
+const contextMessages = {
+  en: { scope: "Sensitive changes within 60 s of the grant. Signed offsets use receipt times. Matching masks do not establish cause, actor or effective access.", empty: "No matching change retained.", more: "Showing the five closest matches." },
+  fr: { scope: "Changements sensibles dans les 60 s avant ou après l’ajout. Écart signé entre les réceptions. La concordance des masques ne prouve ni cause, ni auteur, ni droits effectifs.", empty: "Aucun changement concordant conservé.", more: "Seules les cinq correspondances les plus proches sont affichées." },
+  de: { scope: "Sensible Änderungen innerhalb von 60 s vor oder nach der Zuweisung. Zeitabstand nach Empfang. Gleiche Masken belegen weder Ursache noch Akteur oder tatsächliche Rechte.", empty: "Keine passende Änderung gespeichert.", more: "Die fünf zeitlich nächsten Treffer werden angezeigt." },
+};
+
 export async function handleRoleAudit(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
-  signal: AbortSignal, current: () => boolean): Promise<void> {
+  signal: AbortSignal, current: () => boolean, guard: Pick<Guard, "matchesRoleGrant">): Promise<void> {
   const language = interaction.locale === "fr" ? messages.fr : interaction.locale === "de" ? messages.de : messages.en;
   const guildId = interaction.guildId, bot = interaction.client.user;
   if (!guildId || !bot || !interaction.inGuild() || signal.aborted || !current() || interaction.replied || interaction.deferred) return;
@@ -46,6 +53,22 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
       const rows = storage.listMemberRoleObservations(guildId, id);
       content = rows.length ? rows.map(row => [row.observation_id, new Date(row.observed_ms).toISOString(),
         language[row.direction], row.role_id, language[row.severity], row.role_mask ?? "-", "rev " + row.policy_revision].join(" | ")).join("\n") : language.empty;
+    } else if (operation === "context-member" && isUuidV4(id)) {
+      const labels = interaction.locale === "fr" ? contextMessages.fr : interaction.locale === "de" ? contextMessages.de : contextMessages.en;
+      const context = storage.getRoleGrantContext(guildId, id);
+      const lines: string[] = [];
+      if (context) {
+        for (const change of context.changes) {
+          const delta = change.observed_ms - context.observed_ms;
+          const matches = guard.matchesRoleGrant(context.mask, change.before_mask, change.after_mask, delta);
+          if (typeof matches !== "boolean") throw new Error("INVALID_GUARD_RESPONSE");
+          if (!matches) continue;
+          if (lines.length === 5) { lines.push(labels.more); break; }
+          lines.push([change.observation_id, language[change.severity], (delta > 0 ? "+" : "") + delta + " ms",
+            change.before_mask + " -> " + change.after_mask].join(" | "));
+        }
+      }
+      content = context ? (lines.length ? lines.join("\n") : labels.empty) + "\n" + labels.scope : language.not_applicable;
     } else if (operation === "inspect-member" && isUuidV4(id)) {
       const source = storage.getMemberRoleObservation(guildId, id);
       const attribution = await inspectMemberRoleUpdate(rest, guildId, source, bot.id, bounded);
@@ -65,7 +88,7 @@ export async function handleRoleAudit(interaction: ChatInputCommandInteraction, 
       if (JSON.stringify(fresh) !== JSON.stringify(source)) throw new Error("ROLE_AUDIT_CONTEXT_CHANGED");
       content = attribution.status === "matched" ? language.matched + ": " + attribution.actor_id : language[attribution.status];
     } else throw new Error("ROLE_AUDIT_DENIED");
-    if ((operation === "list" || operation === "list-member" || priority) && !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
+    if ((operation === "list" || operation === "list-member" || operation === "context-member" || priority) && !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("ROLE_AUDIT_DENIED");
     bounded.throwIfAborted();
     if (!current()) return;
     content += "\n" + (operation.endsWith("-member") ? language.memberScope + " " : "") + language.scope;

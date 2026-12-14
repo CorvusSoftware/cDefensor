@@ -37,3 +37,17 @@ Le propriétaire peut utiliser `/cdefensor-role-audit operation:priority-member`
 Chaque page contient au plus cinq observations des dernières 24 h. Pour continuer, reprendre le curseur affiché avec la même opération. Les curseurs de `priority` et de `priority-member` sont distincts. La liste évolue avec les arrivées et les expirations. Pour examiner une correspondance éventuelle dans le journal Discord, utiliser `inspect-member` avec l’UUID de l’observation.
 
 Le Gateway vérifie le propriétaire avant et après lecture. La file utilise le classement enregistré à la réception. Elle ne prouve aucun gain effectif de droits et ne déclenche aucune sanction.
+
+### Examiner les changements de permissions autour d’une attribution
+
+Le propriétaire peut utiliser `/cdefensor-role-audit operation:context-member id:<UUID>` avec l’UUID d’un ajout obtenu via `priority-member` ou `list-member`, sans curseur. Les retraits et les ajouts sans masque en cache ne permettent pas ce rapprochement. Le Gateway vérifie le propriétaire avant et après lecture et répond de façon éphémère.
+
+Les deux observations doivent dater des dernières 24 h et concerner le même serveur, le même rôle et la même révision de politique. Parmi les 128 changements de permissions sensibles (`critical` ou `elevated`) les plus proches, Guard compare le masque en cache de l’attribution aux masques du rôle. L’écart affiché correspond à la réception du changement moins la réception de l’attribution, en millisecondes.
+
+- De -60 000 à -1 ms, le masque doit correspondre à celui qui suit le changement.
+- De +1 à +60 000 ms, il doit correspondre à celui qui précède le changement.
+- À 0 ms, l’un des deux suffit. L’ordre reste inconnu.
+
+La réponse affiche les cinq correspondances les plus proches et signale tout dépassement de cette limite. À distance égale, la réception la plus récente puis l’UUID décroissant départagent les résultats. Chaque ligne donne l’UUID du changement, sa gravité, l’écart signé et les masques avant et après. Utiliser cet UUID avec `inspect` pour examiner le changement.
+
+Les observations peuvent être incomplètes. Le rapprochement ne prouve ni l’identité de l’auteur, ni un lien causal, ni la conservation du rôle ou les droits effectifs du membre. Il ne déclenche aucune sanction. Avant utilisation réelle, reconstruire le module natif Guard avec le Gateway et enregistrer la commande mise à jour dans un environnement autorisé.

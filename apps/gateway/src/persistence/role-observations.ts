@@ -51,6 +51,12 @@ export function roleObservations(db: DatabaseSync,
     SELECT * FROM role_permission_observations WHERE guild_id = ? AND observation_id = ?
       AND observed_ms > ? AND observed_ms <= ?
   `);
+  const sensitiveChanges = db.prepare(`
+    SELECT * FROM role_permission_observations
+    WHERE guild_id = ? AND role_id = ? AND policy_revision = ?
+      AND observed_ms > ? AND observed_ms <= ? AND severity IN ('critical', 'elevated')
+    ORDER BY abs(observed_ms - ?), observed_ms DESC, observation_id DESC LIMIT 128
+  `);
   const repeats = db.prepare(`
     SELECT 1 FROM role_permission_observations WHERE guild_id = ? AND role_id = ? AND observation_id <> ?
       AND before_mask = ? AND after_mask = ? AND observed_ms BETWEEN ? AND ? LIMIT 1
@@ -148,6 +154,15 @@ export function roleObservations(db: DatabaseSync,
     listMemberRoleObservations(guildId: string, memberId: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isSnowflake(memberId)) throw new Error("INVALID_ROLE_OBSERVATION");
       return listMember.all(guildId, memberId, cutoff(now), now).map(decodeMember);
+    },
+    getRoleGrantContext(guildId: string, id: string, now = Date.now()) {
+      if (!isSnowflake(guildId) || !isUuidV4(id)) throw new Error("INVALID_ROLE_OBSERVATION");
+      const earliest = cutoff(now);
+      const grant = decodeMember(readMember.get(guildId, id, earliest, now));
+      if (grant.direction !== "add" || grant.role_mask === null) return null;
+      const changes = sensitiveChanges.all(guildId, grant.role_id, grant.policy_revision,
+        earliest, now, grant.observed_ms).map(decode);
+      return { mask: grant.role_mask, observed_ms: grant.observed_ms, changes };
     },
     getMemberRoleObservation(guildId: string, id: string, now = Date.now()) {
       if (!isSnowflake(guildId) || !isUuidV4(id)) throw new Error("INVALID_ROLE_OBSERVATION");

@@ -17,3 +17,5 @@ M03 après PR #39 : acquittement lié au propriétaire actuel pour préparer et 
 M03 après PR #40 : reprise unique après purge sur saturation des journaux de membres et de rôles. Migration 017 deferred_member_observations pour les arrivées en avance de 60 s au plus. Évaluation transactionnelle par lots de 16 lorsque le Gateway est prêt, sans replay historique. 184 tests locaux réussis avec Discord simulé. M03 reste ouvert.
 
 PR #41 fusionnée, CI push et PR réussies. M03 : priority-member dans cdefensor-role-audit, lecture privée propriétaire des ajouts de rôles critical/elevated par pages de cinq. Curseur distinct de priority, rétention inchangée et aucune sanction. 187 tests locaux réussis. M03 reste ouvert.
+
+PR #42 fusionnée, CI push et PR réussies. M03 reste ouvert. Dans cdefensor-role-audit, context-member rapproche une attribution des changements sensibles du même rôle et de la même révision à 60 s près, selon le masque en cache. Cinq résultats privés au maximum, aucune sanction. Recompiler Guard avec le Gateway et enregistrer la commande avant usage réel. 191 tests locaux réussis avec Discord simulé.

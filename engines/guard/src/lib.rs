@@ -113,18 +113,38 @@ pub fn classify_raid_review(observed: f64, threshold: f64, window_seconds: f64) 
     Ok(severity.to_owned())
 }
 
+fn parse_mask(value: &str) -> Option<u64> {
+    if value.is_empty()
+        || value.len() > 20
+        || (value.len() > 1 && value.starts_with('0'))
+        || !value.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    value.parse().ok()
+}
+
+#[napi]
+pub fn matches_role_grant(
+    grant: String,
+    before: String,
+    after: String,
+    delta_ms: f64,
+) -> Result<bool> {
+    let invalid = || Error::new(Status::InvalidArg, "INVALID_PERMISSION_EVIDENCE");
+    let grant = parse_mask(&grant).ok_or_else(invalid)?;
+    let before = parse_mask(&before).ok_or_else(invalid)?;
+    let after = parse_mask(&after).ok_or_else(invalid)?;
+    if before == after || !delta_ms.is_finite() || delta_ms.fract() != 0.0 {
+        return Err(invalid());
+    }
+    // Change receipt minus grant receipt. Equal timestamps establish no order.
+    Ok(delta_ms.abs() <= 60_000.0
+        && ((delta_ms <= 0.0 && grant == after) || (delta_ms >= 0.0 && grant == before)))
+}
+
 #[napi]
 pub fn classify_role_permission_change(before: String, after: String) -> Result<String> {
-    fn parse_mask(value: &str) -> Option<u64> {
-        if value.is_empty()
-            || value.len() > 20
-            || (value.len() > 1 && value.starts_with('0'))
-            || !value.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return None;
-        }
-        value.parse().ok()
-    }
     let invalid = || Error::new(Status::InvalidArg, "INVALID_PERMISSION_EVIDENCE");
     let before = parse_mask(&before).ok_or_else(invalid)?;
     let after = parse_mask(&after).ok_or_else(invalid)?;

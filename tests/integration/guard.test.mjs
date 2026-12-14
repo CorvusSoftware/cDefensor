@@ -94,3 +94,15 @@ test("Rust classifies newly granted role permission bits without numeric precisi
     assert.throws(() => guard.classifyRolePermissionChange(...args), { message: "INVALID_PERMISSION_EVIDENCE" });
   }
 });
+
+test("grant context compares exact masks in receipt order within one minute", () => {
+  const high = "18446744073709551615", prior = "18446744073709551607";
+  for (const [mask, delta, expected] of [
+    [high, -60000, true], [prior, 60000, true], [high, -60001, false], [prior, 60001, false],
+    [prior, -1, false], [high, 1, false], [high, 0, true], [prior, 0, true], ["0", 0, false],
+  ]) assert.equal(guard.matchesRoleGrant(mask, prior, high, delta), expected);
+  for (const args of [["00", "0", "8", 0], ["8", "8", "8", 0], ["0", "0", high + "0", 1],
+    ["0", "0", "8", NaN], ["0", "0", "8", 0.5], ["0", "0", "8", Infinity]]) {
+    assert.throws(() => guard.matchesRoleGrant(...args), { message: "INVALID_PERMISSION_EVIDENCE" });
+  }
+});
