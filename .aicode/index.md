@@ -25,3 +25,5 @@ PR #43 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Pour le
 PR #44 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Le délai global de 1 000 ms entre démarrages de cdefensor-audit et cdefensor-role-audit couvre aussi cdefensor-incidents operation:audit. Les autres opérations sur les incidents restent hors de ce délai. 193 tests locaux réussis avec Discord simulé.
 
 PR #45 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. À chaque ouverture de la base métier, le Gateway exige secure_delete = ON et journal_size_limit = 0. Le nettoyage du WAL dépend de sa réinitialisation, sans délai garanti. 196 tests locaux réussis avec Discord simulé.
+
+PR #46 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Purge périodique des arrivées par lots de 256 avec seuil fixe, arrêt et reprise au démarrage. Purge intégrale inchangée au démarrage et sur saturation. Mesure reproductible via node tests/benchmarks/member-purge.mjs après compilation du Gateway. 199 tests locaux réussis avec Discord simulé.

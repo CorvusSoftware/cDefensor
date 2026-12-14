@@ -68,6 +68,7 @@ export async function runGateway(
   let stopping = false;
   let observationTimer: ReturnType<typeof setInterval> | undefined;
   let retentionTimer: ReturnType<typeof setInterval> | undefined;
+  let purgeTask: ReturnType<typeof setImmediate> | undefined;
   let accessTask: Promise<void> | undefined;
   let nextAuditAt = 0;
   let accessAbort: AbortController | undefined;
@@ -88,11 +89,19 @@ export async function runGateway(
     if (stopping) return;
     stopping = true;
     clearInterval(retentionTimer);
+    clearImmediate(purgeTask);
     clearInterval(observationTimer);
     accessAbort?.abort();
     clearPending();
     clearTimeout(timer);
     finish(failure);
+  }
+  function purgeMembers(now: number): void {
+    purgeTask = undefined;
+    if (stopping) return;
+    try {
+      if (storage.purgeMemberEventBatch(now)) purgeTask = setImmediate(purgeMembers, now);
+    } catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
   }
   function setHealth(next: Health): void {
     if (health === next) return;
@@ -275,7 +284,13 @@ export async function runGateway(
     report("STARTING");
     observationTimer = setInterval(drainDue, 100);
     retentionTimer = setInterval(() => {
-      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); storage.purgeQuarantinePlans(); storage.purgeQuarantineActions(); storage.purgeRoleObservations(); }
+      try {
+        storage.purgeManualTimeouts();
+        storage.purgeQuarantinePlans();
+        storage.purgeQuarantineActions();
+        storage.purgeRoleObservations();
+        if (!purgeTask) purgeMembers(Date.now());
+      }
       catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
     }, 60_000);
     if (signal.aborted) stop(null);
@@ -297,6 +312,7 @@ export async function runGateway(
     if (failure) throw new Error(failure);
   } finally {
     clearInterval(retentionTimer);
+    clearImmediate(purgeTask);
     clearInterval(observationTimer);
     clearPending();
     clearTimeout(timer);

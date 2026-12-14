@@ -7,6 +7,7 @@ import type { Guard } from "../orchestration/guard.js";
 type MemberEvent = ReturnType<typeof normalizeMemberJoined>;
 type ReviewGuard = Pick<Guard, "proposeRaidReview" | "classifyRaidReview">;
 const BATCH_SIZE = 16;
+const PURGE_BATCH_SIZE = 256;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 // Only the gateway owns this database and calls this journal synchronously.
@@ -16,6 +17,11 @@ export function memberEventJournal(
   inspectBotPolicy: (guildId: string, botId: string) => "not_evaluated" | "listed" | "unlisted",
 ) {
   const prune = db.prepare("DELETE FROM member_events WHERE occurred_at <= ?");
+  const pruneBatch = db.prepare(`
+    DELETE FROM member_events WHERE rowid IN (
+      SELECT rowid FROM member_events WHERE occurred_at <= ? ORDER BY occurred_at, rowid LIMIT ?
+    )
+  `);
   const find = db.prepare("SELECT event_id, is_bot FROM member_events WHERE guild_id = ? AND member_id = ? AND occurred_at = ?");
   const insert = db.prepare(`
     INSERT INTO member_events (event_id, guild_id, member_id, occurred_at, is_bot, policy_revision)
@@ -148,5 +154,8 @@ export function memberEventJournal(
     recordMemberObservation: (event: MemberEvent, guard: ReviewGuard, now = Date.now()) =>
       record(event, now, guard),
     processDueMemberObservations, purgeMemberEvents,
+    purgeMemberEventBatch(now: number): boolean {
+      return pruneBatch.run(cutoff(now), PURGE_BATCH_SIZE).changes === PURGE_BATCH_SIZE;
+    },
   };
 }
