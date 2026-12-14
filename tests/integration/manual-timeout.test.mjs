@@ -22,7 +22,7 @@ function setup(t) {
   const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
   try {
     db.prepare("INSERT INTO member_events VALUES (?, ?, ?, ?, 0, 2)").run(event, guild, target, joined);
-    db.prepare("INSERT INTO member_observations VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60)")
+    db.prepare("INSERT INTO member_observations (incident_id, decision_id, event_id, decided_at, recommendation, reason_code, observed_members, join_threshold, window_seconds) VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60)")
       .run(incident, randomUUID(), event, new Date(now).toISOString());
   } finally { db.close(); }
   storage = openStorage(directory);

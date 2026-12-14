@@ -91,3 +91,24 @@ pub fn propose_raid_review(before: f64, after: f64, threshold: f64) -> Result<bo
     // A threshold crossing is evidence for review only, never a sanction.
     Ok(before < threshold && after >= threshold)
 }
+
+#[napi]
+pub fn classify_raid_review(observed: f64, threshold: f64, window_seconds: f64) -> Result<String> {
+    if !observed.is_finite()
+        || observed.fract() != 0.0
+        || !(2.0..=10000.0).contains(&observed)
+        || observed != threshold
+        || !window_seconds.is_finite()
+        || window_seconds.fract() != 0.0
+        || !(1.0..=3600.0).contains(&window_seconds)
+    {
+        return Err(Error::new(Status::InvalidArg, "INVALID_RAID_EVIDENCE"));
+    }
+    // Triage heuristic, not a probability of malicious activity or a sanction.
+    let severity = if observed >= 10.0 && observed >= window_seconds {
+        "elevated"
+    } else {
+        "moderate"
+    };
+    Ok(severity.to_owned())
+}

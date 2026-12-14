@@ -25,7 +25,7 @@ function setup(t) {
       const event = randomUUID(), incident = randomUUID(), review = randomUUID(), timeout = randomUUID(), restriction = randomUUID();
       ids[label] = { review, timeout, restriction };
       db.prepare("INSERT INTO member_events VALUES (?, ?, ?, ?, 0, 1)").run(event, g, target, new Date(time - 1000).toISOString());
-      db.prepare("INSERT INTO member_observations VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60)")
+      db.prepare("INSERT INTO member_observations (incident_id, decision_id, event_id, decided_at, recommendation, reason_code, observed_members, join_threshold, window_seconds) VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60)")
         .run(incident, randomUUID(), event, new Date(time).toISOString());
       db.prepare("INSERT INTO incident_reviews VALUES (?, ?, ?, ?, 'succeeded', ?, ?)")
         .run(review, incident, owner, new Date(time).toISOString(), "11", new Date(time).toISOString());

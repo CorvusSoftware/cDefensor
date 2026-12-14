@@ -67,3 +67,14 @@ test("Rust proposes review only on a bounded threshold crossing", () => {
     assert.throws(() => guard.proposeRaidReview(...args), { message: "INVALID_RAID_EVIDENCE" });
   }
 });
+
+test("Rust classifies only bounded crossing evidence, not malicious intent", () => {
+  for (const [count, window, severity] of [[2, 1, "moderate"], [9, 1, "moderate"],
+    [10, 10, "elevated"], [10, 11, "moderate"], [10000, 3600, "elevated"]]) {
+    assert.equal(guard.classifyRaidReview(count, count, window), severity);
+  }
+  for (const args of [[1, 1, 1], [2, 3, 1], [2, 2, 0], [2, 2, 3601],
+    [2, 2, 1.5], [2.5, 2.5, 1], [NaN, NaN, 1], [10001, 10001, 1], [2, Infinity, 1]]) {
+    assert.throws(() => guard.classifyRaidReview(...args), { message: "INVALID_RAID_EVIDENCE" });
+  }
+});

@@ -107,7 +107,7 @@ test("invalid native response or policy change rolls back the entire observation
     () => "review",
     () => { storage.setMemberPolicy(guild, 2, "disabled", 2, 60); return true; },
   ]) {
-    assert.throws(() => storage.recordMemberObservation(crossing, { proposeRaidReview: proposal }, now));
+    assert.throws(() => storage.recordMemberObservation(crossing, { proposeRaidReview: proposal, classifyRaidReview: (...args) => guard.classifyRaidReview(...args) }, now));
     assert.deepEqual(inspect(directory), { events: 1, incidents: [] });
     assert.equal(storage.getMemberPolicy(guild).policy_revision, 2);
   }
@@ -125,4 +125,35 @@ test("disabled, duplicate and out-of-window deliveries never invoke the proposal
   storage.setMemberPolicy(guild, 2, "disabled", 2, 60);
   storage.recordMemberObservation(event("43"), forbidden, now);
   assert.deepEqual(inspect(directory), { events: 2, incidents: [] });
+});
+
+test("classified crossing is persisted with the original evidence and revision", t => {
+  const { directory, storage, guard } = setup(t);
+  storage.setMemberPolicy(guild, 2, "observe", 10, 10);
+  for (let i = 1; i <= 10; i++) storage.recordMemberObservation(event(String(i)), guard, now);
+  const rows = inspect(directory).incidents;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].severity, "elevated");
+  assert.equal(rows[0].window_seconds, 10);
+  assert.equal(rows[0].policy_revision, 3);
+  assert.equal(rows[0].recommendation, "review");
+  storage.setMemberPolicy(guild, 3, "observe", 2, 60);
+  assert.equal(storage.listIncidentReviews(guild, now)[0].severity, "elevated");
+});
+
+test("invalid severity or changed policy during classification rolls back the source event", t => {
+  const { directory, storage, guard } = setup(t);
+  storage.recordMemberObservation(event("41"), guard, now);
+  const crossing = event("42");
+  for (const classifyRaidReview of [
+    () => "critical",
+    () => { throw Error("synthetic native failure"); },
+    () => { storage.setMemberPolicy(guild, 2, "disabled", 2, 60); return "moderate"; },
+  ]) {
+    assert.throws(() => storage.recordMemberObservation(crossing, { proposeRaidReview: (...args) => guard.proposeRaidReview(...args), classifyRaidReview }, now));
+    assert.deepEqual(inspect(directory), { events: 1, incidents: [] });
+    assert.equal(storage.getMemberPolicy(guild).policy_revision, 2);
+  }
+  storage.recordMemberObservation(crossing, guard, now);
+  assert.equal(inspect(directory).incidents[0].severity, "moderate");
 });

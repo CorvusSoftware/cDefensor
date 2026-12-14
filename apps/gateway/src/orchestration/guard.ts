@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 export interface Guard {
   validateMemberJoined(payload: string): string;
   proposeRaidReview(before: number, after: number, threshold: number): boolean;
+  classifyRaidReview(observed: number, threshold: number, windowSeconds: number): string;
 }
 
 // Only normalized event objects enter this bridge; Rust validates the canonical schema.
@@ -34,5 +35,6 @@ export function loadGuard(): Guard {
 function isGuard(value: unknown): value is Guard {
   return typeof value === "object" && value !== null &&
     "validateMemberJoined" in value && typeof value.validateMemberJoined === "function" &&
-    "proposeRaidReview" in value && typeof value.proposeRaidReview === "function";
+    "proposeRaidReview" in value && typeof value.proposeRaidReview === "function" &&
+    "classifyRaidReview" in value && typeof value.classifyRaidReview === "function";
 }
