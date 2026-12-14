@@ -77,3 +77,17 @@ PYTHONPATH=tests/contracts python tests/integration/recovery_parity.py
 ```
 
 La CI vérifie aussi que le rapport OSV contient les quatre écosystèmes et la bibliothèque standard Go dans la version effectivement utilisée. Les tests de parité sont ciblés et ne remplacent pas le fuzzing.
+
+## Stockage SQLite (M02)
+
+Node fournit le module node:sqlite, sans ORM ni nouvelle dépendance. Le Gateway seul ouvre le stockage métier. La première migration contient uniquement les identifiants de serveurs, en texte décimal uint64. Les migrations sont transactionnelles, la version est enregistrée dans PRAGMA user_version ; une base inconnue, corrompue, occupée en écriture ou de version future bloque l'ouverture. WAL, clés étrangères, requêtes paramétrées et extensions désactivées. Le module reste synchrone ; réserver les opérations longues au démarrage ou à un chemin borné.
+
+Commande de préparation et de contrôle local (le répertoire de données doit être absolu et dédié ; la commande crée ou migre la base, ce n'est pas un contrôle en lecture seule) :
+
+```sh
+npm run build --prefix apps/gateway
+CDEFENSOR_DATA_DIR="$(mktemp -d)" npm run check:storage --prefix apps/gateway
+node --test tests/integration/storage.test.mjs
+```
+
+Sans CDEFENSOR_DATA_DIR, le chemin cible est /data. Les tests utilisent uniquement des répertoires temporaires. La contention d'écriture échoue immédiatement ; cette garantie ne constitue pas un verrou de processus unique. Le singleton, le token et le cycle de vie Discord restent à implémenter avant le démarrage du bot. Ne pas exécuter une migration sur des données de production sans autorisation et sauvegarde.
