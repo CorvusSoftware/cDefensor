@@ -1,18 +1,14 @@
 import { PermissionFlagsBits, Routes } from "discord.js";
 import type { REST } from "discord.js";
 
-const MAX_ID = 18446744073709551615n;
+import { isSnowflake as snowflake } from "../identifiers.js";
+import type { ExemptionKind } from "../persistence/storage.js";
 type Role = { id: string; position: number; permissions: bigint };
 type Tier = "OWNER" | "ADMIN" | "MANAGER";
 type Access = { tier: Tier; hierarchy: "BELOW" | "BLOCKED" } | { tier: "DENIED" };
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function snowflake(value: unknown): value is string {
-  return typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) &&
-    !/[^0-9]/.test(value) && BigInt(value) <= MAX_ID;
 }
 
 function rolesFrom(value: unknown, guildId: string): Map<string, Role> {
@@ -91,4 +87,38 @@ export async function inspectMemberAccess(
   const bot = memberFrom(rawBot, botId, guildId, roles);
   const belowActor = tier === "OWNER" || higher(actor.highest, target.highest, guildId);
   return { tier, hierarchy: belowActor && higher(bot.highest, target.highest, guildId) ? "BELOW" : "BLOCKED" };
+}
+
+export async function isGuildOwner(rest: REST, guildId: string, actorId: string, signal: AbortSignal): Promise<boolean> {
+  if (!snowflake(guildId) || !snowflake(actorId)) throw new Error("INVALID_ACCESS_CONTEXT");
+  signal.throwIfAborted();
+  const guild = await rest.get(Routes.guild(guildId), { signal });
+  signal.throwIfAborted();
+  if (!record(guild) || guild.id !== guildId || !snowflake(guild.owner_id)) {
+    throw new Error("INVALID_ACCESS_CONTEXT");
+  }
+  return guild.owner_id === actorId;
+}
+
+export async function verifyExemptionTarget(
+  rest: REST, guildId: string, kind: ExemptionKind, id: string, signal: AbortSignal,
+): Promise<void> {
+  if (!snowflake(guildId) || !snowflake(id) || (kind === "role" && id === guildId)) {
+    throw new Error("INVALID_ACCESS_CONTEXT");
+  }
+  signal.throwIfAborted();
+  const route = kind === "member" ? Routes.guildMember(guildId, id) :
+    kind === "role" ? Routes.guildRole(guildId, id) :
+    kind === "channel" ? Routes.channel(id) : null;
+  if (!route) throw new Error("INVALID_ACCESS_CONTEXT");
+  const target = await rest.get(route, { signal });
+  signal.throwIfAborted();
+  if (!record(target)) throw new Error("INVALID_ACCESS_CONTEXT");
+  if (kind === "member") {
+    if (!record(target.user) || target.user.id !== id) throw new Error("INVALID_ACCESS_CONTEXT");
+  } else if (target.id !== id || (kind === "channel" &&
+      (target.guild_id !== guildId || typeof target.type !== "number" ||
+       ![0, 5, 10, 11, 12, 15, 16].includes(target.type)))) {
+    throw new Error("INVALID_ACCESS_CONTEXT");
+  }
 }

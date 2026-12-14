@@ -1,0 +1,102 @@
+{
+  "name": "cdefensor-exemptions",
+  "description": "Manage recorded security exemptions (owner only)",
+  "description_localizations": {
+    "fr": "Gérer les exemptions de sécurité (propriétaire uniquement)",
+    "de": "Sicherheitsausnahmen verwalten (nur Eigentümer)"
+  },
+  "type": 1,
+  "default_member_permissions": "8",
+  "contexts": [
+    0
+  ],
+  "integration_types": [
+    0
+  ],
+  "options": [
+    {
+      "type": 3,
+      "name": "operation",
+      "description": "Operation",
+      "description_localizations": {
+        "fr": "Opération",
+        "de": "Vorgang"
+      },
+      "required": true,
+      "choices": [
+        {
+          "name": "Add",
+          "value": "add",
+          "name_localizations": {
+            "fr": "Ajouter",
+            "de": "Hinzufügen"
+          }
+        },
+        {
+          "name": "Remove",
+          "value": "remove",
+          "name_localizations": {
+            "fr": "Retirer",
+            "de": "Entfernen"
+          }
+        },
+        {
+          "name": "Status",
+          "value": "status",
+          "name_localizations": {
+            "fr": "État",
+            "de": "Status"
+          }
+        }
+      ]
+    },
+    {
+      "type": 3,
+      "name": "kind",
+      "description": "Subject type",
+      "description_localizations": {
+        "fr": "Type de cible",
+        "de": "Zieltyp"
+      },
+      "required": true,
+      "choices": [
+        {
+          "name": "Member",
+          "value": "member",
+          "name_localizations": {
+            "fr": "Membre",
+            "de": "Mitglied"
+          }
+        },
+        {
+          "name": "Role",
+          "value": "role",
+          "name_localizations": {
+            "fr": "Rôle",
+            "de": "Rolle"
+          }
+        },
+        {
+          "name": "Channel",
+          "value": "channel",
+          "name_localizations": {
+            "fr": "Salon",
+            "de": "Kanal"
+          }
+        }
+      ]
+    },
+    {
+      "type": 3,
+      "name": "id",
+      "description": "Exact Discord ID",
+      "description_localizations": {
+        "fr": "Identifiant Discord exact",
+        "de": "Exakte Discord-ID"
+      },
+      "required": true,
+      "min_length": 1,
+      "max_length": 20
+    }
+  ]
+}

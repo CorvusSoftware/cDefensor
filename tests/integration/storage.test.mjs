@@ -31,7 +31,7 @@ test("migration persists distinct guild IDs and reopens without data loss", (t) 
   } finally { storage.close(); }
   const db = new DatabaseSync(databasePath(directory));
   try {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 1);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 2);
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
     assert.equal(db.prepare("SELECT count(*) AS count FROM guilds").get().count, 3);
   } finally { db.close(); }
@@ -59,9 +59,9 @@ test("startup refuses unknown schemas and cannot migrate a busy database", (t) =
     db.exec("CREATE TABLE sqliteXunrelated (id INTEGER)");
     assert.throws(() => openStorage(directory), { message: "UNRECOGNIZED_DATABASE" });
     assert.equal(db.prepare("PRAGMA user_version").get().user_version, 0);
-    db.exec("DROP TABLE sqliteXunrelated; PRAGMA user_version = 2");
+    db.exec("DROP TABLE sqliteXunrelated; PRAGMA user_version = 3");
     assert.throws(() => openStorage(directory), { message: "UNSUPPORTED_SCHEMA_VERSION" });
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 2);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 3);
     db.exec("PRAGMA user_version = 0");
   } finally { db.close(); }
   openStorage(directory).close();
