@@ -41,13 +41,13 @@ Sortie : documents cohérents et commit vérifié ; aucune fonctionnalité prét
 
 Dépendances : M00. Propriétaires : Gateway/Guard/Recovery/Storage, Python uniquement quand M13 est autorisé pour le runtime.
 
-Première tranche : contrat member_joined v1, fixture et tests de référence (3 tests locaux réussis), workflow de typographie et contrats. Les cases M01 restent ouvertes jusqu'aux preuves complètes, dont le passage TypeScript/Rust et la CI distante.
+Première tranche : contrat member_joined v1, fixture et tests de référence (3 tests locaux réussis), workflow de typographie et contrats. CI de référence verte après fusion. Deuxième tranche : prototype N-API Linux pour valider un événement synthétique depuis TypeScript dans Rust, sans logique métier. Les autres critères M01 restent ouverts jusqu'aux preuves complètes.
 - [ ] Choisir versions supportées, toolchains épinglées, manifests/lockfiles pour les composants utilisés ; scripts racine minimaux et reproductibles, pas de dépendance sans usage.
 - [ ] Définir schémas versionnés des événements, politiques, décisions, incidents, résultats, snapshots ; IDs décimaux textuels, timestamps UTC, limites de payload, codes d'erreur, versions et compatibilité.
 - [ ] Définir ordre par serveur, identifiants de corrélation/idempotence, révision de message/politique, annulation et règles de replay.
 - [ ] Tester sur une tranche réelle le binding Rust (N-API envisagé), son cycle de vie, erreurs et coût ; choisir interface locale Go (JSON stdin/stdout ou alternative justifiée). Ne créer Python qu'à M13.
 - [ ] Définir tests communs, fixtures synthétiques, lint/format/typecheck/build, pipeline CI en lecture seule et contrôles secrets/dépendances ; échecs bloquants, actions épinglées, aucune CI verte artificielle.
-- [ ] Intégrer à la CI le contrôle de l'absence du tiret cadratin (Unicode U+2014) dans tous les fichiers texte versionnés, conformément à AGENTS.md.
+- [x] Intégrer à la CI le contrôle de l'absence du tiret cadratin (Unicode U+2014) dans tous les fichiers texte versionnés, conformément à AGENTS.md.
 - [ ] Documenter modèle de menace (acteur malveillant, compte compromis, bot compromis, panne, permissions, entrée non fiable, isolation, fournisseur externe), décisions et limites ; baseline de performance et critères chiffrés reproductibles avant optimisation.
 Sortie : un seul flux synthétique traverse un vrai contrat TypeScript/Rust ; tests valides/invalides, Unicode, identifiants >2^53, compatibilité, erreurs et limites ; CI réelle verte. Aucun module métier anticipé.
 
