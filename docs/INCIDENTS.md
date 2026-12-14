@@ -6,6 +6,16 @@ La migration 004_member_events conserve les arrivées validées par Rust uniquem
 
 Plafonds conservateurs initiaux : 10 000 lignes par serveur, 100 000 au total. Si un plafond bloque l’insertion, le Gateway purge les lignes expirées de ce journal, tous serveurs confondus. Il réessaie une seule fois si la purge a libéré de la place. Si le journal reste plein, le Gateway s’arrête en mode dégradé. Aucune entrée encore valide n’est évincée. La purge logique retire les lignes de 24 h ou plus au démarrage et chaque minute pendant l'exécution. En cas d’arrêt prolongé, elle reprend au redémarrage. SQLite met à zéro les cellules supprimées. Les anciennes versions peuvent rester présentes dans le fichier principal jusqu’au checkpoint et dans le WAL jusqu’à sa réinitialisation. Ces étapes n’ont pas de délai garanti. Ces bornes et le coût de la purge/du comptage doivent être mesurés avant usage opérationnel. La désactivation empêche les nouveaux enregistrements ; les lignes existantes expirent normalement. Aucun contenu, nom, token ou profil conservé. Pas de replay de sanctions ni de garantie de complétude. Les futures décisions doivent vérifier la politique et les exemptions actuelles.
 
+### Purge périodique des arrivées
+
+Chaque minute, si aucune purge des arrivées n’est en cours, le Gateway fixe le seuil d’expiration à 24 h avant le début du passage. Il supprime les arrivées les plus anciennes par lots de 256 au maximum et rend la main à la boucle d’événements entre deux lots. Les arrivées qui expirent pendant le passage seront traitées au suivant. Les suppressions en cascade peuvent toucher d’autres lignes. La limite porte sur le nombre d’arrivées et ne garantit aucune durée maximale.
+
+L’arrêt annule la suite du passage. Une erreur SQLite entraîne un arrêt en mode dégradé. La purge intégrale au démarrage et celle déclenchée par saturation restent synchrones.
+
+Pour reproduire la mesure locale après `npm run build --prefix apps/gateway`, lancer `node tests/benchmarks/member-purge.mjs` depuis la racine. Chaque scénario utilise une base temporaire distincte, 10 serveurs avec chacun 10 000 arrivées synthétiques expirées au même instant, sans incident associé ni lecteur concurrent. Le remplissage et le checkpoint préalable sont exclus de la mesure. Le script vérifie que le journal est vide après chaque scénario.
+
+Sur une exécution Linux x64, Node 24.20.0 et SQLite 3.53.4, la purge intégrale a pris 292,2 ms en un appel. Les 391 appels par lots ont pris 643,1 ms au total, pauses comprises. Le 95e centile des appels était de 3,3 ms et le maximum de 13,4 ms. Cette mesure illustre le compromis entre durée totale et disponibilité de la boucle dans ce scénario. Les coûts en production, notamment avec suppressions en cascade, restent à mesurer.
+
 ### Arrivées en avance sur l’horloge du Gateway
 
 La migration 017 ajoute une file SQLite liée aux événements par clé étrangère. Une arrivée en avance de 60 secondes au plus conserve son horodatage et son identité. Elle occupe une place dans le journal et reste exclue du comptage des membres distincts jusqu’à son évaluation. Les événements antérieurs à la migration ne sont pas rejoués.

@@ -593,3 +593,64 @@ test("role grant context uses the native guard across both journals without fetc
     assert.match(replies[0], /do not establish cause/);
   } finally { s.controller.abort(); await done; }
 });
+
+function seedExpiringMembers(t) {
+  const s = setup(t), start = Date.now();
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: start });
+  const seed = openStorage(s.dataDirectory);
+  try { seed.registerGuild(guildId); seed.setMemberPolicy(guildId, 1, "observe", 2, 60); }
+  finally { seed.close(); }
+  const db = new DatabaseSync(join(s.dataDirectory, "cdefensor.sqlite"));
+  t.after(() => db.close());
+  const insert = db.prepare("INSERT INTO member_events VALUES (?, ?, ?, ?, 0, 2)");
+  db.exec("BEGIN");
+  for (let i = 1; i <= 514; i++) {
+    const at = start - 86400000 + 60000 + (i === 514 ? 1 : 0);
+    insert.run(crypto.randomUUID(), guildId, String(i), new Date(at).toISOString());
+  }
+  db.exec("COMMIT");
+  const count = () => db.prepare("SELECT count(*) AS n FROM member_events").get().n;
+  const done = s.run();
+  readyGuild(s);
+  return { s, db, count, done };
+}
+
+test("periodic purge yields between batches and keeps the original retention cutoff", async t => {
+  const { s, count, done } = seedExpiringMembers(t);
+  try {
+    t.mock.timers.tick(60000);
+    assert.equal(count(), 258);
+    t.mock.timers.tick(1);
+    await turn();
+    assert.equal(count(), 2);
+    await turn();
+    assert.equal(count(), 1);
+    t.mock.timers.tick(60000);
+    assert.equal(count(), 0);
+  } finally { s.controller.abort(); await done; }
+});
+
+test("shutdown cancels pending purge work and startup reclaims the remainder", async t => {
+  const { s, count, done } = seedExpiringMembers(t);
+  t.mock.timers.tick(60000);
+  s.controller.abort();
+  await done;
+  await turn();
+  assert.equal(count(), 258);
+  openStorage(s.dataDirectory).close();
+  assert.equal(count(), 1);
+});
+
+test("a failed purge continuation stops the gateway without retrying", async t => {
+  const { s, db, count, done } = seedExpiringMembers(t);
+  try {
+    t.mock.timers.tick(60000);
+    db.exec("BEGIN IMMEDIATE");
+    const failure = assert.rejects(done, /STORAGE_UNAVAILABLE/);
+    await turn();
+    s.controller.abort();
+    await failure;
+    assert.equal(count(), 258);
+    assert.ok(s.states.includes("DEGRADED"));
+  } finally { s.controller.abort(); db.exec("ROLLBACK"); }
+});
