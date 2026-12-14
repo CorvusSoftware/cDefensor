@@ -69,3 +69,11 @@ Premier appel Guard : 1.792483 ms ; RSS Gateway : 74330112 octets (70.89 Mio). U
 ## Contrôles de sécurité CI
 
 Gitleaks (arbre de travail) et OSV-Scanner (manifests verrouillés) sont exécutés avec des binaires épinglés et vérifiés par empreinte. Les résultats d'audit restent sensibles à la date des avis publiés ; une CI verte ne signifie pas absence de vulnérabilité. Voir [modèle de menace](docs/THREAT_MODEL.md) pour les limites.
+
+Après compilation de Recovery, la comparaison différentielle avec le schéma canonique s'exécute avec les dépendances Python de test déjà installées :
+
+```sh
+PYTHONPATH=tests/contracts python tests/integration/recovery_parity.py
+```
+
+La CI vérifie aussi que le rapport OSV contient les quatre écosystèmes et la bibliothèque standard Go dans la version effectivement utilisée. Les tests de parité sont ciblés et ne remplacent pas le fuzzing.

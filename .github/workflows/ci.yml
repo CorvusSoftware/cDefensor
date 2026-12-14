@@ -84,6 +84,8 @@ jobs:
           go build -mod=readonly -trimpath -o dist/recovery ./cmd/recovery
       - name: Exercise TypeScript and Go boundary
         run: node --test tests/integration/recovery.test.mjs
+      - name: Compare Recovery with reference schema
+        run: PYTHONPATH=tests/contracts python tests/integration/recovery_parity.py
       - name: Measure native boundary baseline
         run: node tests/benchmarks/boundaries.mjs
       - name: Audit locked dependencies
@@ -95,8 +97,33 @@ jobs:
             -o "$tool"
           printf '%s  %s\n' 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8' "$tool" | sha256sum --check
           chmod 700 "$tool"
-          "$tool" scan source --no-call-analysis=go \
+          status=0
+          "$tool" scan source --no-call-analysis=go --format=json --all-packages \
             --lockfile=apps/gateway/package-lock.json \
             --lockfile=engines/guard/Cargo.lock \
             --lockfile=tests/contracts/requirements.txt \
-            --lockfile=tools/recovery/go.mod
+            --lockfile=tools/recovery/go.mod > "$RUNNER_TEMP/cdefensor-osv.json" || status=$?
+          if [ "$status" -ne 0 ]; then
+            cat "$RUNNER_TEMP/cdefensor-osv.json"
+            exit "$status"
+          fi
+          python - "$RUNNER_TEMP/cdefensor-osv.json" <<'PY'
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          results = report["results"]
+          packages = [entry["package"] for result in results for entry in result["packages"]]
+          version = subprocess.check_output(["go", "env", "GOVERSION"], text=True).strip().removeprefix("go")
+          if not any(p["ecosystem"] == "Go" and p["name"] == "stdlib"
+                     and p["version"].removeprefix("v") == version for p in packages):
+              raise SystemExit("OSV report does not include the active Go standard library")
+          for ecosystem in ("npm", "crates.io", "PyPI", "Go"):
+              count = sum(p["ecosystem"] == ecosystem for p in packages)
+              if not count:
+                  raise SystemExit(f"OSV report missing ecosystem: {ecosystem}")
+              print(f"{ecosystem}: {count} packages audited")
+          print(f"Go stdlib {version}: covered")
+          PY
