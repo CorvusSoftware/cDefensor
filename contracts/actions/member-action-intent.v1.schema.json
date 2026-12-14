@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdefensor.invalid/contracts/actions/member-action-intent.v1.schema.json",
+  "title": "MemberActionIntentV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "action_id",
+    "decision_id",
+    "event_id",
+    "guild_id",
+    "member_id",
+    "policy_revision",
+    "created_at",
+    "action"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "action_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/event_id"
+    },
+    "decision_id": {
+      "$ref": "https://cdefensor.invalid/contracts/decisions/member-decision.v1.schema.json#/properties/decision_id"
+    },
+    "event_id": {
+      "$ref": "https://cdefensor.invalid/contracts/decisions/member-decision.v1.schema.json#/properties/event_id"
+    },
+    "guild_id": {
+      "$ref": "https://cdefensor.invalid/contracts/decisions/member-decision.v1.schema.json#/properties/guild_id"
+    },
+    "member_id": {
+      "$ref": "https://cdefensor.invalid/contracts/decisions/member-decision.v1.schema.json#/properties/member_id"
+    },
+    "policy_revision": {
+      "$ref": "https://cdefensor.invalid/contracts/decisions/member-decision.v1.schema.json#/properties/policy_revision"
+    },
+    "created_at": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/occurred_at"
+    },
+    "action": {
+      "const": "quarantine"
+    }
+  }
+}

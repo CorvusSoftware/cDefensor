@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdefensor.invalid/contracts/decisions/member-decision.v1.schema.json",
+  "title": "MemberDecisionV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "decision_id",
+    "event_id",
+    "guild_id",
+    "member_id",
+    "policy_revision",
+    "decided_at",
+    "recommendation",
+    "reason_code"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "decision_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/event_id"
+    },
+    "event_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/event_id"
+    },
+    "guild_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/member_id"
+    },
+    "member_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/member_id"
+    },
+    "policy_revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "decided_at": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/occurred_at"
+    },
+    "recommendation": {
+      "enum": [
+        "observe",
+        "review",
+        "quarantine"
+      ]
+    },
+    "reason_code": {
+      "enum": [
+        "RAID_THRESHOLD_EXCEEDED",
+        "UNAUTHORIZED_BOT",
+        "INSUFFICIENT_EVIDENCE"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "reason_code": {
+            "const": "INSUFFICIENT_EVIDENCE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "recommendation": {
+            "enum": [
+              "observe",
+              "review"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
