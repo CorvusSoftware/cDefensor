@@ -21,3 +21,5 @@ PR #41 fusionnée, CI push et PR réussies. M03 : priority-member dans cdefensor
 PR #42 fusionnée, CI push et PR réussies. M03 reste ouvert. Dans cdefensor-role-audit, context-member rapproche une attribution des changements sensibles du même rôle et de la même révision à 60 s près, selon le masque en cache. Cinq résultats privés au maximum, aucune sanction. Recompiler Guard avec le Gateway et enregistrer la commande avant usage réel. 191 tests locaux réussis avec Discord simulé.
 
 PR #43 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Pour les ajouts sensibles, context-member affiche l’UUID de l’incident d’arrivée du bot à serveur, membre, date d’arrivée et révision identiques. Lecture privée sans stockage supplémentaire. 192 tests locaux réussis avec Discord simulé.
+
+PR #44 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Le délai global de 1 000 ms entre démarrages de cdefensor-audit et cdefensor-role-audit couvre aussi cdefensor-incidents operation:audit. Les autres opérations sur les incidents restent hors de ce délai. 193 tests locaux réussis avec Discord simulé.
