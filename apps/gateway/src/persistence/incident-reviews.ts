@@ -97,9 +97,14 @@ export function incidentReviews(db: DatabaseSync) {
           row.decided_at.length !== 24 || !Number.isFinite(Date.parse(row.decided_at)) ||
           new Date(row.decided_at).toISOString() !== row.decided_at ||
           typeof row.observed_members !== "number" || !Number.isSafeInteger(row.observed_members) ||
-          row.observed_members < 2 || row.observed_members > 10000 || row.join_threshold !== row.observed_members ||
+          row.observed_members < 1 || row.observed_members > 10000 ||
+          typeof row.join_threshold !== "number" || !Number.isSafeInteger(row.join_threshold) ||
+          row.join_threshold < 2 || row.join_threshold > 10000 ||
           typeof row.window_seconds !== "number" || !Number.isSafeInteger(row.window_seconds) ||
-          row.window_seconds < 1 || row.window_seconds > 3600 || row.reason_code !== "RAID_THRESHOLD_EXCEEDED" ||
+          row.window_seconds < 1 || row.window_seconds > 3600 ||
+          (row.reason_code !== "RAID_THRESHOLD_EXCEEDED" && row.reason_code !== "BOT_ARRIVAL_OBSERVED") ||
+          (row.reason_code === "RAID_THRESHOLD_EXCEEDED" && row.observed_members !== row.join_threshold) ||
+          (row.reason_code === "BOT_ARRIVAL_OBSERVED" && row.severity !== "unclassified") ||
           (row.severity !== "unclassified" && row.severity !== "moderate" && row.severity !== "elevated") ||
           typeof row.policy_revision !== "number" || !Number.isSafeInteger(row.policy_revision) || row.policy_revision < 1 ||
           typeof row.group_seconds !== "number" || row.group_seconds !== Math.max(300, row.window_seconds) ||
@@ -108,7 +113,7 @@ export function incidentReviews(db: DatabaseSync) {
           row.related_count < 1 || row.related_count > 10000) throw new Error("REVIEW_UNAVAILABLE");
       return { incident_id: row.incident_id, decided_at: row.decided_at,
         observed_members: row.observed_members, join_threshold: row.join_threshold, window_seconds: row.window_seconds,
-        reason_code: "RAID_THRESHOLD_EXCEEDED" as const,
+        reason_code: row.reason_code === "RAID_THRESHOLD_EXCEEDED" ? "RAID_THRESHOLD_EXCEEDED" as const : "BOT_ARRIVAL_OBSERVED" as const,
         severity: row.severity === "elevated" ? "elevated" as const : row.severity === "moderate" ? "moderate" as const : "unclassified" as const,
         review: row.action_id === null ? null : result(row),
         correlation: { policy_revision: row.policy_revision, window_seconds: row.group_seconds,

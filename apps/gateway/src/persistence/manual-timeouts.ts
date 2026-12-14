@@ -43,7 +43,7 @@ export function manualTimeouts(db: DatabaseSync) {
     SELECT e.member_id, e.occurred_at, e.policy_revision
     FROM member_events e JOIN member_observations o USING (event_id)
     JOIN incident_reviews r USING (incident_id) JOIN member_policies p ON p.guild_id = e.guild_id
-    WHERE e.guild_id = ? AND o.incident_id = ? AND e.is_bot = 0 AND r.status = 'succeeded'
+    WHERE e.guild_id = ? AND o.incident_id = ? AND e.is_bot = 0 AND o.reason_code = 'RAID_THRESHOLD_EXCEEDED' AND r.status = 'succeeded'
       AND p.raid_mode = 'observe' AND p.policy_revision = e.policy_revision
       AND e.occurred_at > ? AND o.decided_at <= ?
   `);

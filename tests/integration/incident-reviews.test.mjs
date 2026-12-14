@@ -311,3 +311,69 @@ test("owner incident pages expose bounded correlation context and recheck owners
   await wrongOperation.run();
   assert.deepEqual(rows(directory), []);
 });
+
+test("v10 migration preserves reviewed incidents and their cascading retention", t => {
+  const directory = mkdtempSync(join(tmpdir(), "cdefensor-bot-observation-migration-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"), { enableForeignKeyConstraints: true });
+  const event = randomUUID(), incident = randomUUID(), decision = randomUUID(), action = randomUUID();
+  const stamp = new Date(now - 1000).toISOString();
+  try {
+    for (const name of ["001_guilds.sql", "002_guild_exemptions.sql", "003_member_policies.sql",
+      "004_member_events.sql", "005_member_observations.sql", "006_incident_reviews.sql", "007_manual_timeouts.sql",
+      "008_quarantine_plans.sql", "009_quarantine_actions.sql", "010_incident_triage.sql"]) {
+      db.exec(readFileSync(new URL("../../database/migrations/" + name, import.meta.url), "utf8"));
+    }
+    db.prepare("INSERT INTO guilds VALUES (?)").run(guild);
+    db.prepare("INSERT INTO member_events VALUES (?, ?, '42', ?, 0, 1)").run(event, guild, stamp);
+    db.prepare("INSERT INTO member_observations VALUES (?, ?, ?, ?, 'review', 'RAID_THRESHOLD_EXCEEDED', 2, 2, 60, 'moderate')")
+      .run(incident, decision, event, stamp);
+    db.prepare("INSERT INTO incident_reviews VALUES (?, ?, ?, ?, 'succeeded', ?, ?)").run(action, incident, owner, stamp, owner, stamp);
+    db.exec("PRAGMA user_version = 10");
+  } finally { db.close(); }
+  const storage = openStorage(directory);
+  try {
+    const row = storage.listIncidentReviews(guild, now)[0];
+    assert.equal(row.incident_id, incident);
+    assert.equal(row.severity, "moderate");
+    assert.deepEqual(row.review, { action_id: action, status: "succeeded" });
+    const check = new DatabaseSync(join(directory, "cdefensor.sqlite"), { readOnly: true });
+    try {
+      assert.equal(check.prepare("SELECT decision_id FROM member_observations").get().decision_id, decision);
+      assert.deepEqual(check.prepare("PRAGMA foreign_key_check").all(), []);
+    } finally { check.close(); }
+    storage.purgeMemberEvents(now + 86400000);
+    assert.deepEqual(rows(directory), []);
+  } finally { storage.close(); }
+});
+
+test("standalone bot observations appear as factual review and support existing bounded audit", async t => {
+  const { directory, storage } = setup(t);
+  const db = new DatabaseSync(join(directory, "cdefensor.sqlite"));
+  const incident = randomUUID(), event = randomUUID(), joined = now - 120000;
+  try {
+    db.prepare("INSERT INTO member_events VALUES (?, ?, '101', ?, 1, 2)").run(event, guild, new Date(joined).toISOString());
+    db.prepare(`INSERT INTO member_observations (incident_id, decision_id, event_id, decided_at,
+      recommendation, reason_code, observed_members, join_threshold, window_seconds, severity)
+      VALUES (?, ?, ?, ?, 'review', 'BOT_ARRIVAL_OBSERVED', 1, 10, 60, 'unclassified')`)
+      .run(incident, randomUUID(), event, new Date(joined).toISOString());
+  } finally { db.close(); }
+  const list = command(storage);
+  await list.run();
+  assert.match(list.replies[1].content, /Arrivée de bot observée/);
+  const calls = [], replies = [];
+  const interaction = { guildId: guild, inGuild: () => true, user: { id: owner }, locale: "fr",
+    client: { user: { id: "13" }, rest: { async get(path, { signal }) {
+      signal.throwIfAborted(); calls.push(path);
+      if (path === "/guilds/" + guild) return { id: guild, owner_id: owner };
+      assert.equal(path, "/guilds/" + guild + "/audit-logs");
+      return { audit_log_entries: [{ id: String((BigInt(joined) - 1420070400000n) << 22n),
+        action_type: 28, target_id: "101", user_id: "11" }] };
+    } } }, options: { getString: name => ({ operation: "audit", id: incident })[name] },
+    deferReply: async value => replies.push(value), editReply: async value => replies.push(value) };
+  await handleIncidents(interaction, storage, new AbortController().signal, () => true);
+  assert.match(replies[1].content, /ID acteur: 11/);
+  assert.match(replies[1].content, /aucune preuve/);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(rows(directory), []);
+});
