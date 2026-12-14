@@ -12,6 +12,9 @@ PATHS = {
     "decision": "decisions/member-decision.v1.schema.json",
     "intent": "actions/member-action-intent.v1.schema.json",
     "result": "actions/member-action-result.v1.schema.json",
+    "policy": "policies/member-policy.v1.schema.json",
+    "incident": "incidents/member-incident.v1.schema.json",
+    "snapshot": "snapshots/role-snapshot.v1.schema.json",
 }
 
 
@@ -26,6 +29,8 @@ REGISTRY = Registry().with_resources(
 )
 FLOW = load("tests/fixtures/member-action-flow.v1.json")
 EVENT = load("tests/fixtures/member-joined.v1.json")
+FOUNDATIONS = load("tests/fixtures/member-policy-incident-snapshot.v1.json")
+DOCUMENTS = {"event": EVENT, **FLOW, **FOUNDATIONS}
 
 
 class MemberActionFlowTests(unittest.TestCase):
@@ -40,7 +45,7 @@ class MemberActionFlowTests(unittest.TestCase):
     def test_schemas_and_correlated_fixture(self):
         for key, schema in SCHEMAS.items():
             Draft202012Validator.check_schema(schema)
-            self.validators[key].validate(EVENT if key == "event" else FLOW[key])
+            self.validators[key].validate(DOCUMENTS[key])
         decision, intent, result = (FLOW[key] for key in ("decision", "intent", "result"))
         for key in ("event_id", "guild_id", "member_id"):
             self.assertEqual(EVENT[key], decision[key])
@@ -51,7 +56,7 @@ class MemberActionFlowTests(unittest.TestCase):
         self.assertEqual(intent["guild_id"], result["guild_id"])
 
     def test_strict_fields_and_revisions(self):
-        for kind, document in FLOW.items():
+        for kind, document in {**FLOW, **FOUNDATIONS}.items():
             validator = self.validators[kind]
             for field in document:
                 with self.subTest(kind=kind, field=field):
@@ -103,6 +108,55 @@ class MemberActionFlowTests(unittest.TestCase):
                         code in valid_codes,
                     )
         self.assertFalse(validator.is_valid({**result, "status": "pending"}))
+
+    def test_policy_and_incident_correlation(self):
+        policy, incident = (FOUNDATIONS[key] for key in ("policy", "incident"))
+        decision = FLOW["decision"]
+        for key in ("guild_id", "policy_revision"):
+            self.assertEqual(policy[key], decision[key])
+        for key in ("event_id", "decision_id", "guild_id", "member_id",
+                    "policy_revision", "reason_code"):
+            self.assertEqual(incident[key], decision[key])
+        cases = {
+            "policy": [
+                {"raid_mode": "ban"}, {"join_threshold": 1},
+                {"join_threshold": 10001}, {"window_seconds": 0},
+                {"window_seconds": 3601}, {"policy_revision": 0},
+                {"policy_revision": 9007199254740992},
+            ],
+            "incident": [
+                {"incident_id": "invalid"}, {"reason_code": "UNRECOGNIZED"},
+                {"opened_at": "2026-02-30T00:00:00Z"},
+                {"policy_revision": "1"}, {"policy_revision": -1},
+                {"decision_id": 1},
+            ],
+        }
+        for kind, patches in cases.items():
+            for patch in patches:
+                with self.subTest(kind=kind, patch=patch):
+                    self.assertFalse(self.validators[kind].is_valid(
+                        {**FOUNDATIONS[kind], **patch}
+                    ))
+
+    def test_role_snapshot_bounds_and_permissions(self):
+        snapshot = FOUNDATIONS["snapshot"]
+        validator = self.validators["snapshot"]
+        role = snapshot["roles"][1]
+        for bits in ("0", "9007199254740993", "18446744073709551615"):
+            validator.validate({**snapshot, "roles": [{**role, "permissions": bits}]})
+        for patch in (
+            {"permissions": 0}, {"permissions": "00"}, {"permissions": "-1"},
+            {"permissions": "18446744073709551616"}, {"permissions": "１２３"},
+            {"role_id": 1}, {"name": ""}, {"name": "a" * 101},
+            {"position": -1}, {"position": 1001}, {"managed": "false"},
+            {"unexpected": True},
+        ):
+            with self.subTest(patch=patch):
+                self.assertFalse(validator.is_valid(
+                    {**snapshot, "roles": [{**role, **patch}]}
+                ))
+        for roles in ([], [role] * 251):
+            self.assertFalse(validator.is_valid({**snapshot, "roles": roles}))
 
 
 if __name__ == "__main__":

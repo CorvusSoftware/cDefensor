@@ -20,3 +20,11 @@ Avant exécution, le Gateway doit vérifier la correspondance événement/décis
 Les statuts et codes sont fermés et ne contiennent pas de texte d'exception ni de secret. Le schéma de résultat ne représente que les résultats observés, distincts des états internes pending/reconciled à définir avec la persistance. Les dates sont UTC et validées avec vérification des formats activée. La limite existante de 1024 octets concerne member_joined à la frontière native ; les limites des autres transports seront fixées avant leur activation.
 
 Les fixtures sont synthétiques. La compatibilité de ces trois contrats est testée par le validateur de référence Python, sans appel externe ; leur intégration runtime reste à réaliser lorsqu'un producteur réel existe.
+
+## Politique, incident et snapshot de rôles
+
+- member-policy v1 : paramètres minimaux de raid par serveur et révision. Modes disabled, observe et quarantine ; seuil 2 à 10000 arrivées, fenêtre 1 à 3600 secondes. Ces bornes sont des limites du contrat, pas des valeurs par défaut recommandées. Le mode quarantine n'autorise jamais à lui seul une action. Les compteurs, exemptions et contrôles d'exécution restent à implémenter.
+- member-incident v1 : incident initial lié à un événement et une décision, avec même serveur, membre, révision et motif. L'agrégation et la durée de vie persistante seront définies à M03. Un incident ne prouve pas l'attribution d'une attaque.
+- role-snapshot v1 : première tranche de capture destinée à Recovery, limitée à 1 à 250 rôles, noms Unicode, position, état managed et bitfield de permissions uint64 sous forme de chaîne (zéro autorisé). Les rôles gérés et @everyone sont conservés comme données, jamais recréés aveuglément. Il ne s'agit pas d'une sauvegarde complète du serveur. Les salons, overwrites, autres attributs et restauration restent à M07.
+
+JSON Schema ne garantit pas les relations entre documents ou l'unicité des role_id. Le consommateur Recovery devra vérifier les identifiants uniques, la cohérence de @everyone (role_id égal à guild_id), les limites en octets et les capacités réelles avant toute utilisation. Le Gateway reste propriétaire de l'autorisation et de l'état Discord. Aucun moteur de raid, incident ou restauration n'est activé par ces schémas.

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdefensor.invalid/contracts/policies/member-policy.v1.schema.json",
+  "title": "MemberPolicyV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "guild_id",
+    "policy_revision",
+    "raid_mode",
+    "join_threshold",
+    "window_seconds"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "guild_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/member_id"
+    },
+    "policy_revision": {
+      "$ref": "https://cdefensor.invalid/contracts/decisions/member-decision.v1.schema.json#/properties/policy_revision"
+    },
+    "raid_mode": {
+      "enum": [
+        "disabled",
+        "observe",
+        "quarantine"
+      ]
+    },
+    "join_threshold": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 10000
+    },
+    "window_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+    }
+  }
+}
