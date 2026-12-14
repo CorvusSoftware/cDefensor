@@ -6,4 +6,13 @@ Projet CorvusSoftware : bot de sécurité défensive pour Discord. Réécriture 
 - [ROADMAP.md](ROADMAP.md) : périmètre, jalons, critères d'acceptation et exclusions.
 - [Architecture](docs/ARCHITECTURE.md) : frontières TypeScript, Rust, Go, Python et SQL.
 
-Les dossiers réservés sont matérialisés par des .gitkeep. Aucun service n'est opérationnel et aucune commande de build/déploiement n'est encore définie. Les composants sont ajoutés par tranches validées, sans code de remplissage. Python est une option fonctionnelle, pas une dépendance obligatoire en production.
+Les dossiers réservés sont matérialisés par des .gitkeep. Aucun service n'est opérationnel et aucune commande de build/déploiement n'est encore définie. M01 : premier contrat JSON Schema et contrôle de typographie ; Python 3.13.5 sert uniquement aux tests de contrat, pas au runtime. Les composants sont ajoutés par tranches validées, sans code de remplissage. Python est une option fonctionnelle, pas une dépendance obligatoire en production.
+
+## Tests de contrat
+
+Dans un environnement virtuel Python 3.13.5 :
+
+```sh
+python -m pip install --no-deps -r tests/contracts/requirements.txt
+python -m unittest discover -s tests/contracts -v
+```

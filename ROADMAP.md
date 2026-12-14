@@ -1,6 +1,6 @@
 # cDefensor - Feuille de route de référence
 
-Statut : initialisation. Tous les jalons ci-dessous sont à réaliser sauf le cadrage documentaire et le squelette lorsqu'ils sont vérifiés dans Git. Aucun code applicatif n'est livré à l'initialisation. Les IDs sont stables ; une tâche ne doit traiter qu'une tranche du jalon autorisé. Les dépendances sont obligatoires. P0 = nécessaire à la première version exploitable ; P1 = important après le socle ; P2 = optionnel, sous réserve d'un usage démontré. Une option exclue n'est pas un oubli.
+Statut : M01 en cours. Tous les jalons ci-dessous sont à réaliser sauf le cadrage documentaire et le squelette lorsqu'ils sont vérifiés dans Git. Aucun code applicatif n'est livré à l'initialisation. Les IDs sont stables ; une tâche ne doit traiter qu'une tranche du jalon autorisé. Les dépendances sont obligatoires. P0 = nécessaire à la première version exploitable ; P1 = important après le socle ; P2 = optionnel, sous réserve d'un usage démontré. Une option exclue n'est pas un oubli.
 
 ## 0. Périmètre fonctionnel (registre de référence)
 
@@ -32,14 +32,16 @@ Ne pas faire croire qu'un bot peut prévenir une opération Discord avant qu'ell
 ## M00 - Gouvernance et cadrage (P0)
 
 Dépendances : aucune. Livrables : AGENTS.md, ROADMAP.md, docs/ARCHITECTURE.md, README, arborescence et mémoire minimale.
-- [ ] Règles d'ingénierie, périmètre, frontières, exclusions et critères écrits.
-- [ ] Vérifier arborescence Git et absence de code métier prématuré, secrets et contenu privé.
-- [ ] Valider les choix de cible auprès du mainteneur avant de modifier la stack.
+- [x] Règles d'ingénierie, périmètre, frontières, exclusions et critères écrits.
+- [x] Vérifier arborescence Git et absence de code métier prématuré, secrets et contenu privé.
+- [x] Valider les choix de cible auprès du mainteneur avant de modifier la stack.
 Sortie : documents cohérents et commit vérifié ; aucune fonctionnalité prétendue active.
 
 ## M01 - Fondations, contrats et outils (P0)
 
-Dépendances : M00. Propriétaires : Gateway/Guard/Recovery/Storage, Python uniquement quand M13 est autorisé.
+Dépendances : M00. Propriétaires : Gateway/Guard/Recovery/Storage, Python uniquement quand M13 est autorisé pour le runtime.
+
+Première tranche : contrat member_joined v1, fixture et tests de référence (3 tests locaux réussis), workflow de typographie et contrats. Les cases M01 restent ouvertes jusqu'aux preuves complètes, dont le passage TypeScript/Rust et la CI distante.
 - [ ] Choisir versions supportées, toolchains épinglées, manifests/lockfiles pour les composants utilisés ; scripts racine minimaux et reproductibles, pas de dépendance sans usage.
 - [ ] Définir schémas versionnés des événements, politiques, décisions, incidents, résultats, snapshots ; IDs décimaux textuels, timestamps UTC, limites de payload, codes d'erreur, versions et compatibilité.
 - [ ] Définir ordre par serveur, identifiants de corrélation/idempotence, révision de message/politique, annulation et règles de replay.
