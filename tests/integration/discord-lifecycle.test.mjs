@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { createRequire } from "node:module";
 import { createGatewayClient, runGateway } from "../../apps/gateway/dist/discord/lifecycle.js";
 import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
+import { loadGuard } from "../../apps/gateway/dist/orchestration/guard.js";
 
 const require = createRequire(new URL("../../apps/gateway/package.json", import.meta.url));
 const { Events, GatewayIntentBits } = require("discord.js");
@@ -17,24 +18,31 @@ function setup(t) {
   const states = [];
   let ready = false;
   let destroyCount = 0;
+  const native = loadGuard();
+  const events = [];
+  const guard = { validateMemberJoined(payload) {
+    const result = native.validateMemberJoined(payload);
+    events.push(JSON.parse(result));
+    return result;
+  } };
   client.isReady = () => ready;
   client.login = async () => "synthetic-only";
   client.destroy = async () => { destroyCount++; ready = false; };
   t.after(() => rmSync(dataDirectory, { recursive: true, force: true }));
   return {
-    client, controller, states, dataDirectory,
+    client, controller, states, dataDirectory, events, guard,
     setReady(value) { ready = value; },
     destroyed: () => destroyCount,
     run: (readyTimeoutMs = 1000) => runGateway(
-      { token: "synthetic-only", dataDirectory }, client, controller.signal,
+      { token: "synthetic-only", dataDirectory }, client, guard, controller.signal,
       (state) => states.push(state), readyTimeoutMs, 1000,
     ),
   };
 }
 
-test("only the Guilds intent and one shard are requested", () => {
+test("only Guilds and GuildMembers intents and one shard are requested", () => {
   const client = createGatewayClient();
-  assert.equal(client.options.intents.bitfield, GatewayIntentBits.Guilds);
+  assert.equal(client.options.intents.bitfield, GatewayIntentBits.Guilds | GatewayIntentBits.GuildMembers);
   assert.deepEqual(client.options.shards, [0]);
   assert.equal(client.options.shardCount, 1);
 });
@@ -110,4 +118,101 @@ test("invalid guild storage write causes a fail-closed shutdown", async (t) => {
   s.client.emit(Events.GuildCreate, { id: "0" });
   await assert.rejects(done, { message: "STORAGE_UNAVAILABLE" });
   openStorage(s.dataDirectory).close();
+});
+
+const guildId = "9007199254740993";
+const joinTime = Date.parse("2026-01-01T00:00:00.000Z");
+function readyGuild(s) {
+  const guild = { id: guildId, available: true };
+  s.client.guilds.cache.set(guildId, guild);
+  s.setReady(true);
+  s.client.emit(Events.ClientReady, s.client);
+  return guild;
+}
+function member(guild, id = "18446744073709551615") {
+  return { guild, id, partial: false, joinedTimestamp: joinTime, user: { id, bot: false } };
+}
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+test("member events traverse the real native guard with minimized fields and exact IDs", async (t) => {
+  const s = setup(t);
+  const done = s.run();
+  const guild = readyGuild(s);
+  s.client.emit(Events.GuildMemberAdd, { ...member(guild), nickname: "not forwarded" });
+  s.client.emit(Events.GuildMemberAdd, { ...member(guild, "42"), user: { id: "42", bot: true } });
+  await turn();
+  s.controller.abort();
+  await done;
+  assert.equal(s.events.length, 2);
+  const { event_id, ...event } = s.events[0];
+  assert.match(event_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual(event, {
+    schema_version: 1, kind: "member_joined", guild_id: guildId,
+    member_id: "18446744073709551615", occurred_at: "2026-01-01T00:00:00.000Z", is_bot: false,
+  });
+  assert.equal(s.events[1].is_bot, true);
+});
+
+test("partial and invalid member events fail closed without invoking a decision", async (t) => {
+  for (const patch of [{ partial: true }, { joinedTimestamp: null }, { id: "0", user: { id: "0", bot: false } }]) {
+    const s = setup(t);
+    const done = s.run();
+    const guild = readyGuild(s);
+    s.client.emit(Events.GuildMemberAdd, { ...member(guild), ...patch });
+    await assert.rejects(done, { message: "MEMBER_EVENT_REJECTED" });
+    assert.equal(s.events.length, 0);
+    openStorage(s.dataDirectory).close();
+  }
+});
+
+test("bounded queue drains FIFO in batches and disconnect cancels pending work", async (t) => {
+  const s = setup(t);
+  const done = s.run();
+  const guild = readyGuild(s);
+  for (let i = 0; i < 32; i++) s.client.emit(Events.GuildMemberAdd, member(guild, String(i + 1)));
+  await turn();
+  assert.equal(s.events.length, 16);
+  await turn();
+  assert.deepEqual(s.events.map((event) => event.member_id), Array.from({ length: 32 }, (_, i) => String(i + 1)));
+  s.client.emit(Events.GuildMemberAdd, member(guild, "100"));
+  s.setReady(false);
+  s.client.emit(Events.ShardReconnecting, 0);
+  s.client.emit(Events.GuildMemberAdd, member(guild, "101"));
+  await turn();
+  assert.equal(s.events.length, 32);
+  s.setReady(true);
+  s.client.emit(Events.ShardResume, 0, 0);
+  s.client.emit(Events.GuildMemberAdd, member(guild, "102"));
+  await turn();
+  assert.equal(s.events.at(-1).member_id, "102");
+  s.controller.abort();
+  await done;
+});
+
+test("queue saturation stops explicitly and discards unprocessed events", async (t) => {
+  const s = setup(t);
+  const done = s.run();
+  const guild = readyGuild(s);
+  for (let i = 0; i < 257; i++) s.client.emit(Events.GuildMemberAdd, member(guild, String(i + 1)));
+  await assert.rejects(done, { message: "MEMBER_QUEUE_OVERFLOW" });
+  assert.equal(s.events.length, 0);
+  assert.deepEqual(s.states, ["STARTING", "READY", "DEGRADED", "STOPPING", "STOPPED"]);
+  openStorage(s.dataDirectory).close();
+});
+
+test("unregistered guild and native failure stop the flow", async (t) => {
+  const s = setup(t);
+  const done = s.run();
+  readyGuild(s);
+  const unknown = { id: "42", available: true };
+  s.client.guilds.cache.set("42", unknown);
+  s.client.emit(Events.GuildMemberAdd, member(unknown));
+  await assert.rejects(done, { message: "MEMBER_EVENT_REJECTED" });
+  assert.equal(s.events.length, 0);
+  const other = setup(t);
+  other.guard.validateMemberJoined = () => { throw new Error("synthetic-private-value"); };
+  const failed = other.run();
+  other.client.emit(Events.GuildMemberAdd, member(readyGuild(other)));
+  await assert.rejects(failed, { message: "MEMBER_EVENT_REJECTED" });
+  openStorage(other.dataDirectory).close();
 });

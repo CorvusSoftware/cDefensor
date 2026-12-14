@@ -1,9 +1,13 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
+import type { GuildMember } from "discord.js";
+import { normalizeMemberJoined } from "./member-joined.js";
+import { validateMemberJoined } from "../orchestration/guard.js";
+import type { Guard } from "../orchestration/guard.js";
 import type { loadGatewayConfig } from "../configuration.js";
 import { openStorage } from "../persistence/storage.js";
 
 export function createGatewayClient(): Client {
-  return new Client({ intents: [GatewayIntentBits.Guilds], shards: [0], shardCount: 1 });
+  return new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers], shards: [0], shardCount: 1 });
 }
 
 type Health = "STARTING" | "READY" | "DEGRADED" | "STOPPING" | "STOPPED";
@@ -26,6 +30,7 @@ async function within<T>(work: Promise<T>, milliseconds: number): Promise<T> {
 export async function runGateway(
   config: ReturnType<typeof loadGatewayConfig>,
   client: Client,
+  guard: Guard,
   signal: AbortSignal,
   report: (health: Health) => void,
   readyTimeoutMs = 60_000,
@@ -35,12 +40,20 @@ export async function runGateway(
   const storage = openStorage(config.dataDirectory);
   let health: Health = "STARTING";
   let stopping = false;
+  const pending: ReturnType<typeof normalizeMemberJoined>[] = [];
+  let scheduled: ReturnType<typeof setImmediate> | undefined;
+  function clearPending(): void {
+    clearImmediate(scheduled);
+    scheduled = undefined;
+    pending.length = 0;
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finish!: (failure: string | null) => void;
   const stopped = new Promise<string | null>((resolve) => { finish = resolve; });
   function stop(failure: string | null): void {
     if (stopping) return;
     stopping = true;
+    clearPending();
     clearTimeout(timer);
     finish(failure);
   }
@@ -66,6 +79,7 @@ export async function runGateway(
   }
   function degraded(): void {
     if (stopping) return;
+    clearPending();
     setHealth("DEGRADED");
     armDeadline();
   }
@@ -73,6 +87,41 @@ export async function runGateway(
     if (stopping || health !== "READY") return;
     try { storage.registerGuild(guild.id); }
     catch { stop("STORAGE_UNAVAILABLE"); }
+  }
+  function drain(): void {
+    scheduled = undefined;
+    if (stopping || health !== "READY") return;
+    for (let count = 0; count < 16; count++) {
+      const event = pending.shift();
+      if (!event) break;
+      try {
+        if (!client.guilds.cache.get(event.guild_id)?.available || !storage.hasGuild(event.guild_id)) {
+          throw new Error("EVENT_CONTEXT_UNAVAILABLE");
+        }
+        // This slice validates only. A successful response is not a decision.
+        validateMemberJoined(guard, event);
+      } catch {
+        setHealth("DEGRADED");
+        stop("MEMBER_EVENT_REJECTED");
+        return;
+      }
+    }
+    if (pending.length) scheduled = setImmediate(drain);
+  }
+  function memberJoined(member: GuildMember): void {
+    if (stopping || health !== "READY") return;
+    if (pending.length >= 256) {
+      setHealth("DEGRADED");
+      stop("MEMBER_QUEUE_OVERFLOW");
+      return;
+    }
+    try {
+      pending.push(normalizeMemberJoined(member));
+      scheduled ??= setImmediate(drain);
+    } catch {
+      setHealth("DEGRADED");
+      stop("MEMBER_EVENT_REJECTED");
+    }
   }
   const abort = () => stop(null);
   const invalidated = () => stop("DISCORD_INVALIDATED");
@@ -87,6 +136,7 @@ export async function runGateway(
     client.on(Events.Error, degraded);
     client.on(Events.Invalidated, invalidated);
     client.on(Events.GuildCreate, guildCreated);
+    client.on(Events.GuildMemberAdd, memberJoined);
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
     if (signal.aborted) stop(null);
@@ -106,6 +156,7 @@ export async function runGateway(
     setHealth("STOPPED");
     if (failure) throw new Error(failure);
   } finally {
+    clearPending();
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
     // Keep an error listener on the owned client to absorb late library errors.
@@ -117,5 +168,6 @@ export async function runGateway(
     client.off(Events.ShardError, degraded);
     client.off(Events.Invalidated, invalidated);
     client.off(Events.GuildCreate, guildCreated);
+    client.off(Events.GuildMemberAdd, memberJoined);
   }
 }
