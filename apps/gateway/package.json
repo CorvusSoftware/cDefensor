@@ -9,10 +9,14 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check:storage": "node dist/storage-check.js",
-    "check:gateway": "node dist/gateway-check.js"
+    "check:gateway": "node dist/gateway-check.js",
+    "start": "node dist/main.js"
   },
   "devDependencies": {
     "typescript": "5.9.3",
     "@types/node": "24.10.1"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1"
   }
 }

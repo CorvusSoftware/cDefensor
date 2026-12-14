@@ -52,12 +52,21 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - name: Resolve Discord dependency lockfile
+        working-directory: apps/gateway
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          echo "DISCORD_LOCK_BEGIN"
+          cat package-lock.json
+          echo "DISCORD_LOCK_END"
       - name: Install TypeScript compiler
         run: npm ci --prefix apps/gateway --ignore-scripts
       - name: Compile TypeScript
         run: npm run build --prefix apps/gateway
       - name: Exercise SQLite storage
         run: node --test tests/integration/storage.test.mjs tests/integration/gateway-startup.test.mjs
+      - name: Exercise Discord lifecycle without network
+        run: node --test tests/integration/discord-lifecycle.test.mjs
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Check Rust formatting
