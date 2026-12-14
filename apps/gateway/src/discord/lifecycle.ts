@@ -1,5 +1,5 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
-import type { GuildMember, Interaction } from "discord.js";
+import type { GuildMember, Interaction, Role } from "discord.js";
 import { handleAccess } from "../commands/access.js";
 import { handleExemptions } from "../commands/exemptions.js";
 import { handlePolicy } from "../commands/policy.js";
@@ -9,6 +9,7 @@ import { handleManualTimeout } from "../commands/manual-timeout.js";
 import { handleQuarantinePreview } from "../commands/quarantine-preview.js";
 import { handleQuarantineAction } from "../commands/quarantine-action.js";
 import { handleActionAudit } from "../commands/action-audit.js";
+import { handleRoleAudit } from "../commands/role-audit.js";
 import { normalizeMemberJoined } from "./member-joined.js";
 import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
@@ -141,14 +142,24 @@ export async function runGateway(
       stop("MEMBER_EVENT_REJECTED");
     }
   }
+  function roleUpdated(previous: Role, next: Role): void {
+    if (stopping || health !== "READY" || !client.isReady()) return;
+    const guildId = next.guild.id;
+    if (previous.guild.id !== guildId || previous.id !== next.id ||
+        !client.guilds.cache.get(guildId)?.available || !storage.hasGuild(guildId)) return;
+    if (typeof previous.permissions.bitfield !== "bigint" || typeof next.permissions.bitfield !== "bigint") return;
+    try {
+      storage.recordRolePermissionChange(guildId, next.id, previous.permissions.bitfield.toString(), next.permissions.bitfield.toString());
+    } catch { setHealth("DEGRADED"); stop("ROLE_OBSERVATION_REJECTED"); }
+  }
   function interactionCreated(interaction: Interaction): void {
     if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
-        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview", "cdefensor-quarantine", "cdefensor-audit", "cdefensor-bots"].includes(interaction.commandName) || !interaction.guildId) return;
+        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout", "cdefensor-quarantine-preview", "cdefensor-quarantine", "cdefensor-audit", "cdefensor-bots", "cdefensor-role-audit"].includes(interaction.commandName) || !interaction.guildId) return;
     const guildId = interaction.guildId;
     const current = () => !stopping && health === "READY" && client.isReady() &&
       client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
     if (!current()) return;
-    if (interaction.commandName === "cdefensor-audit") {
+    if (interaction.commandName === "cdefensor-audit" || interaction.commandName === "cdefensor-role-audit") {
       const now = performance.now();
       if (now < nextAuditAt) return;
       nextAuditAt = now + 1000;
@@ -171,7 +182,9 @@ export async function runGateway(
                   handleQuarantineAction(interaction, storage, config.manualQuarantineGuild, controller.signal, current) :
                   interaction.commandName === "cdefensor-bots" ?
                     handleBotPolicy(interaction, storage, controller.signal, current) :
-                    handleActionAudit(interaction, storage, controller.signal, current);
+                    interaction.commandName === "cdefensor-role-audit" ?
+                      handleRoleAudit(interaction, storage, controller.signal, current) :
+                      handleActionAudit(interaction, storage, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })
       .finally(() => { accessTask = undefined; accessAbort = undefined; });
@@ -190,11 +203,12 @@ export async function runGateway(
     client.on(Events.Invalidated, invalidated);
     client.on(Events.GuildCreate, guildCreated);
     client.on(Events.GuildMemberAdd, memberJoined);
+    client.on(Events.GuildRoleUpdate, roleUpdated);
     client.on(Events.InteractionCreate, interactionCreated);
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
     retentionTimer = setInterval(() => {
-      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); storage.purgeQuarantinePlans(); storage.purgeQuarantineActions(); }
+      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); storage.purgeQuarantinePlans(); storage.purgeQuarantineActions(); storage.purgeRoleObservations(); }
       catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
     }, 60_000);
     if (signal.aborted) stop(null);
@@ -229,6 +243,7 @@ export async function runGateway(
     client.off(Events.Invalidated, invalidated);
     client.off(Events.GuildCreate, guildCreated);
     client.off(Events.GuildMemberAdd, memberJoined);
+    client.off(Events.GuildRoleUpdate, roleUpdated);
     client.off(Events.InteractionCreate, interactionCreated);
   }
 }

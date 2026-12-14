@@ -57,7 +57,7 @@ jobs:
       - name: Compile TypeScript
         run: npm run build --prefix apps/gateway
       - name: Exercise SQLite storage
-        run: node --test tests/integration/storage.test.mjs tests/integration/gateway-startup.test.mjs tests/integration/exemptions.test.mjs tests/integration/member-policy.test.mjs tests/integration/member-events.test.mjs tests/integration/incident-reviews.test.mjs tests/integration/audit-bot-add.test.mjs tests/integration/manual-timeout.test.mjs tests/integration/quarantine-preview.test.mjs tests/integration/quarantine-action.test.mjs tests/integration/action-audit.test.mjs
+        run: node --test tests/integration/storage.test.mjs tests/integration/gateway-startup.test.mjs tests/integration/exemptions.test.mjs tests/integration/member-policy.test.mjs tests/integration/member-events.test.mjs tests/integration/incident-reviews.test.mjs tests/integration/audit-bot-add.test.mjs tests/integration/manual-timeout.test.mjs tests/integration/quarantine-preview.test.mjs tests/integration/quarantine-action.test.mjs tests/integration/action-audit.test.mjs tests/integration/role-audit.test.mjs
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Check Rust formatting

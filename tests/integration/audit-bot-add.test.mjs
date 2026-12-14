@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inspectBotAddition } from "../../apps/gateway/dist/audit/bot-add.js";
+import { inspectBotAddition } from "../../apps/gateway/dist/audit/attribution.js";
 
 const guild = "9007199254740993", member = "18446744073709551615", bot = "13";
 const now = Date.now(), joined = now - 120000;

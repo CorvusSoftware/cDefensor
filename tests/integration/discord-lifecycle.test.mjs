@@ -365,3 +365,30 @@ test("audit command respects guild scope and a bounded global read cadence", asy
     assert.equal(calls, 4);
   } finally { s.controller.abort(); await done; }
 });
+
+test("gateway records only observed in-guild role permission changes and removes listener on stop", async t => {
+  const s = setup(t);
+  const seed = openStorage(s.dataDirectory);
+  try { seed.registerGuild(guildId); seed.setMemberPolicy(guildId, 1, "observe", 2, 60); }
+  finally { seed.close(); }
+  const done = s.run();
+  const guild = readyGuild(s);
+  const oldRole = { id: "42", guild, permissions: { bitfield: 0n } };
+  const newRole = { ...oldRole, permissions: { bitfield: 8n } };
+  try {
+    s.client.emit(Events.GuildRoleUpdate, oldRole, oldRole);
+    s.client.emit(Events.GuildRoleUpdate, oldRole, { ...newRole, id: "43" });
+    s.client.emit(Events.GuildRoleUpdate, oldRole, newRole);
+    s.setReady(false);
+    s.client.emit(Events.ShardDisconnect, {}, 0);
+    s.client.emit(Events.GuildRoleUpdate, newRole, oldRole);
+  } finally { s.controller.abort(); await done; }
+  assert.equal(s.client.listenerCount(Events.GuildRoleUpdate), 0);
+  const storage = openStorage(s.dataDirectory);
+  try {
+    const rows = storage.listRoleObservations(guildId, "42");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].before_mask, "0");
+    assert.equal(rows[0].after_mask, "8");
+  } finally { storage.close(); }
+});
