@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { createGatewayClient, runGateway } from "../../apps/gateway/dist/discord/lifecycle.js";
 import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
@@ -268,4 +269,29 @@ test("access command is scoped to the current guild, bounded and cancelled on di
   assert.match(replies.at(-1), /Owner.*Read-only assessment/);
   s.controller.abort();
   await done;
+});
+
+test("validated arrivals are persisted once only in observe mode", async (t) => {
+  const s = setup(t);
+  const initial = openStorage(s.dataDirectory);
+  initial.registerGuild(guildId);
+  initial.setMemberPolicy(guildId, 1, "observe", 10, 60);
+  initial.close();
+  const done = s.run();
+  const guild = readyGuild(s);
+  const arrival = { ...member(guild), joinedTimestamp: Date.now() - 1000 };
+  s.client.emit(Events.GuildMemberAdd, arrival);
+  s.client.emit(Events.GuildMemberAdd, arrival);
+  await turn();
+  s.controller.abort();
+  await done;
+  assert.equal(s.events.length, 2);
+  const db = new DatabaseSync(join(s.dataDirectory, "cdefensor.sqlite"), { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT event_id, member_id, policy_revision FROM member_events").all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event_id, s.events[0].event_id);
+    assert.equal(rows[0].member_id, arrival.id);
+    assert.equal(rows[0].policy_revision, 2);
+  } finally { db.close(); }
 });
