@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation et wiki
+    url: https://github.com/CorvusSoftware/cDefensor/wiki
+    about: Consulter les guides avant d'ouvrir un ticket.
+  - name: Signalement de sécurité
+    url: https://github.com/CorvusSoftware/cDefensor/blob/main/SECURITY.md
+    about: Suivre la procédure confidentielle pour toute vulnérabilité.

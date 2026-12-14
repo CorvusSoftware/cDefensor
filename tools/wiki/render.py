@@ -19,6 +19,10 @@ PAGES = [
     ("Contrats", "contracts/README.md", "Contrats versionnés"),
     ("Roadmap", "ROADMAP.md", "Périmètre et état des jalons"),
     ("Maintenance", "docs/WIKI.md", "Maintenance du wiki"),
+    ("Contribution", "CONTRIBUTING.md", "Contribuer au projet"),
+    ("Code-de-conduite", "CODE_OF_CONDUCT.md", "Code de conduite"),
+    ("Signalement-de-securite", "SECURITY.md", "Signaler une vulnérabilité"),
+    ("Assistance", "SUPPORT.md", "Assistance"),
 ]
 
 
