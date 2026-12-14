@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdefensor.invalid/contracts/actions/member-action-result.v1.schema.json",
+  "title": "MemberActionResultV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "action_id",
+    "guild_id",
+    "reported_at",
+    "status",
+    "error_code"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "action_id": {
+      "$ref": "https://cdefensor.invalid/contracts/actions/member-action-intent.v1.schema.json#/properties/action_id"
+    },
+    "guild_id": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/member_id"
+    },
+    "reported_at": {
+      "$ref": "https://cdefensor.invalid/contracts/events/member-joined.v1.schema.json#/properties/occurred_at"
+    },
+    "status": {
+      "enum": [
+        "succeeded",
+        "failed",
+        "unknown"
+      ]
+    },
+    "error_code": {
+      "enum": [
+        null,
+        "PERMISSION_DENIED",
+        "DISCORD_REJECTED",
+        "DISCORD_UNAVAILABLE",
+        "OUTCOME_UNKNOWN"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "succeeded"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "error_code": {
+            "const": null
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "failed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "error_code": {
+            "enum": [
+              "PERMISSION_DENIED",
+              "DISCORD_REJECTED"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unknown"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "error_code": {
+            "enum": [
+              "DISCORD_UNAVAILABLE",
+              "OUTCOME_UNKNOWN"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
