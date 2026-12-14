@@ -402,13 +402,16 @@ test("gateway observes single-role transitions only for the same nonpartial memb
   finally { seed.close(); }
   const done = s.run(), guild = readyGuild(s);
   function snapshot(ids, patch = {}) {
-    return { id: "42", guild, partial: false, joinedTimestamp: Date.now() - 10000,
+    return { id: "42", guild, _roles: ids, partial: false, joinedTimestamp: Date.now() - 10000,
       roles: { cache: new Map([guildId, ...ids].map(id => [id, { id, guild, permissions: { bitfield: id === "43" ? 8n : 0n } }])) }, ...patch };
   }
   const joinedTimestamp = Date.now() - 10000;
   const before = snapshot([], { joinedTimestamp }), after = snapshot(["43"], { joinedTimestamp });
   try {
     s.client.emit(Events.GuildMemberUpdate, before, before);
+    for (const ids of [undefined, ["45", "45"], [guildId], ["bad"], Array(1)]) {
+      s.client.emit(Events.GuildMemberUpdate, before, snapshot(["45"], { joinedTimestamp, _roles: ids }));
+    }
     s.client.emit(Events.GuildMemberUpdate, before, snapshot(["43", "44"], { joinedTimestamp }));
     s.client.emit(Events.GuildMemberUpdate, { ...before, partial: true }, after);
     s.client.emit(Events.GuildMemberUpdate, before, { ...after, joinedTimestamp: joinedTimestamp + 1 });
@@ -428,5 +431,31 @@ test("gateway observes single-role transitions only for the same nonpartial memb
     assert.equal(grant.severity, "critical");
     assert.equal(removal.role_mask, null);
     assert.equal(removal.severity, "unclassified");
+  } finally { storage.close(); }
+});
+
+test("missing cached roles cannot turn a multi-role update into a single grant or removal", async t => {
+  const s = setup(t);
+  const seed = openStorage(s.dataDirectory);
+  try { seed.registerGuild(guildId); seed.setMemberPolicy(guildId, 1, "observe", 2, 60); }
+  finally { seed.close(); }
+  const done = s.run(), guild = readyGuild(s);
+  const everyone = { id: guildId, guild };
+  guild.roles = { everyone, cache: new Map([[guildId, everyone], ["43", { id: "43", guild, permissions: { bitfield: 8n } }]]) };
+  const { GuildMember } = require("discord.js");
+  const joined_at = new Date(Date.now() - 10000).toISOString();
+  const snapshot = roles => new GuildMember(s.client, { user: { id: "42" }, joined_at, roles }, guild);
+  try {
+    const empty = snapshot([]), both = snapshot(["43", "44"]);
+    assert.equal(both.roles.cache.has("44"), false);
+    s.client.emit(Events.GuildMemberUpdate, empty, both);
+    s.client.emit(Events.GuildMemberUpdate, both, empty);
+    s.client.emit(Events.GuildMemberUpdate, empty, snapshot(["44"]));
+  } finally { s.controller.abort(); await done; }
+  const storage = openStorage(s.dataDirectory);
+  try {
+    const rows = storage.listMemberRoleObservations(guildId, "42");
+    assert.deepEqual(rows.map(x => [x.direction, x.role_id, x.severity, x.role_mask]),
+      [["add", "44", "unclassified", null]]);
   } finally { storage.close(); }
 });

@@ -22,6 +22,20 @@ export function createGatewayClient(): Client {
     rest: { retries: 0, rejectOnRateLimit: (data) => ["PATCH", "PUT", "DELETE"].includes(data.method.toUpperCase()) } });
 }
 
+// discord.js 14.28.1 filters uncached IDs out of roles.cache. Validate the
+// original membership snapshot and skip observation if its shape changes.
+function memberRoleIds(member: GuildMember): Set<string> | undefined {
+  const ids: unknown = Reflect.get(member, "_roles");
+  if (!Array.isArray(ids) || ids.length > 250) return;
+  const roles = new Set<string>();
+  for (const id of ids) {
+    if (!isSnowflake(id) || id === member.guild.id || roles.has(id)) return;
+    roles.add(id);
+  }
+  if (member.roles.cache.get(member.guild.id)?.id !== member.guild.id) return;
+  return roles;
+}
+
 type Health = "STARTING" | "READY" | "DEGRADED" | "STOPPING" | "STOPPED";
 
 async function within<T>(work: Promise<T>, milliseconds: number): Promise<T> {
@@ -161,18 +175,15 @@ export async function runGateway(
         previous.joinedTimestamp === null || previous.joinedTimestamp !== next.joinedTimestamp ||
         !client.guilds.cache.get(guildId)?.available || !storage.hasGuild(guildId)) return;
     try {
-      const oldRoles = previous.roles.cache, newRoles = next.roles.cache;
-      if (oldRoles.size > 251 || newRoles.size > 251 ||
-          !oldRoles.has(guildId) || !newRoles.has(guildId)) return;
-      const before = [...oldRoles.keys()], after = [...newRoles.keys()];
-      if (![...before, ...after].every(isSnowflake)) return;
-      const added = after.filter(id => !oldRoles.has(id));
-      const removed = before.filter(id => !newRoles.has(id));
+      const oldRoles = memberRoleIds(previous), newRoles = memberRoleIds(next);
+      if (!oldRoles || !newRoles) return;
+      const added = [...newRoles].filter(id => !oldRoles.has(id));
+      const removed = [...oldRoles].filter(id => !newRoles.has(id));
       if (added.length + removed.length !== 1) return;
       const role = added[0] ?? removed[0];
       if (!role || role === guildId) return;
       const direction = added.length === 1 ? "add" : "remove";
-      const addedRole = direction === "add" ? newRoles.get(role) : undefined;
+      const addedRole = direction === "add" ? next.roles.cache.get(role) : undefined;
       const mask = addedRole?.permissions?.bitfield;
       const evidence = addedRole?.id === role && addedRole.guild?.id === guildId &&
         typeof mask === "bigint" && mask >= 0n && mask <= 18446744073709551615n

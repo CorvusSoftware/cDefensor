@@ -8,9 +8,15 @@ La commande cdefensor-role-audit (non enregistrée) liste les cinq dernières ob
 
 ## Observation des changements individuels de rôles des membres (M03)
 
-La migration 014 ajoute un journal factuel distinct pour l'ajout ou le retrait d'un seul rôle, en mode observe. Le Gateway compare les collections de rôles de deux états non partiels du même membre, serveur et instant d'adhésion, en excluant les changements multiples, l'absence de @everyone et les états sans adhésion connue. Les collections Discord.js dépendent du cache : elles peuvent être incomplètes ; ce journal n'est pas une reconstruction exhaustive des adhésions. Les données retenues sont l'UUID, serveur, membre, rôle, direction, instant d'adhésion, réception et révision. Aucun nom de rôle ni acteur persisté. Limites séparées de 128 lignes par serveur et 4096 global, rétention logique 24 h, doublons stricts ignorés et nouvelles lignes ignorées à saturation.
+La migration 014 ajoute un journal factuel distinct pour l'ajout ou le retrait d'un seul rôle, en mode observe. Le Gateway compare les identifiants de rôles de deux états non partiels du même membre, serveur et instant d'adhésion, en excluant les changements multiples, l'absence de @everyone et les états sans adhésion connue. Discord.js 14.28.1 omet les rôles absents du cache dans roles.cache. Le Gateway valide donc le tableau interne `_roles` de chaque état et ignore la transition si ce format change ou contient des doublons. Un ajout unique sans rôle en cache reste non classé. Les données retenues sont l'UUID, serveur, membre, rôle, direction, instant d'adhésion, réception et révision. Aucun nom de rôle ni acteur persisté. Limites séparées de 128 lignes par serveur et 4096 global, rétention logique 24 h, doublons stricts ignorés et nouvelles lignes ignorées à saturation.
 
 La commande cdefensor-role-audit accepte list-member (ID membre) et inspect-member (UUID). Une correspondance MEMBER_ROLE_UPDATE exige une seule entrée dans la fenêtre ±30 s après délai minimal 60 s, cible, direction $add/$remove et ID de rôle exacts, après le début d'adhésion observé. Les entrées multi-rôles, incomplètes, répétitions proches ou intégrations signalées ne permettent pas d'attribuer l'effet à un acteur. Les acteurs propres sont ignorés. Les noms et les réponses brutes ne sont jamais affichés ni persistés. Le propriétaire est revérifié et la source comparée après consultation. Aucun droit de correction ou sanction n'est déduit ; aucune modification Discord. Référence : https://docs.discord.com/developers/resources/audit-log .
+
+### Limites communes aux deux journaux
+
+Pendant la dernière minute des 24 h de conservation, une répétition antérieure peut avoir été purgée. L’attribution reste alors incertaine sans requête Discord, même pour une observation isolée. La consultation de l’observation reste possible.
+
+Une page de 100 entrées ne permet de rechercher un acteur que si les identifiants sont strictement décroissants et que la dernière entrée précède strictement le début de la fenêtre. Une entrée à la borne exacte laisse subsister un risque de troncature dans la même milliseconde.
 
 ## Priorité des changements de permissions sensibles (M03)
 
