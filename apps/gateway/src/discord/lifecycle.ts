@@ -4,6 +4,7 @@ import { handleAccess } from "../commands/access.js";
 import { handleExemptions } from "../commands/exemptions.js";
 import { handlePolicy } from "../commands/policy.js";
 import { handleIncidents } from "../commands/incidents.js";
+import { handleManualTimeout } from "../commands/manual-timeout.js";
 import { normalizeMemberJoined } from "./member-joined.js";
 import { validateMemberJoined } from "../orchestration/guard.js";
 import type { Guard } from "../orchestration/guard.js";
@@ -11,7 +12,8 @@ import type { loadGatewayConfig } from "../configuration.js";
 import { openStorage } from "../persistence/storage.js";
 
 export function createGatewayClient(): Client {
-  return new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers], shards: [0], shardCount: 1 });
+  return new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers], shards: [0], shardCount: 1,
+    rest: { retries: 0, rejectOnRateLimit: (data) => data.method.toUpperCase() === "PATCH" } });
 }
 
 type Health = "STARTING" | "READY" | "DEGRADED" | "STOPPING" | "STOPPED";
@@ -136,7 +138,7 @@ export async function runGateway(
   }
   function interactionCreated(interaction: Interaction): void {
     if (stopping || health !== "READY" || accessTask || !interaction.isChatInputCommand() ||
-        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents"].includes(interaction.commandName) || !interaction.guildId) return;
+        !["cdefensor-access", "cdefensor-exemptions", "cdefensor-policy", "cdefensor-incidents", "cdefensor-timeout"].includes(interaction.commandName) || !interaction.guildId) return;
     const guildId = interaction.guildId;
     const current = () => !stopping && health === "READY" && client.isReady() &&
       client.guilds.cache.get(guildId)?.available === true && storage.hasGuild(guildId);
@@ -148,7 +150,9 @@ export async function runGateway(
         handleExemptions(interaction, storage, controller.signal, current) :
         interaction.commandName === "cdefensor-policy" ?
           handlePolicy(interaction, storage, controller.signal, current) :
-          handleIncidents(interaction, storage, controller.signal, current);
+          interaction.commandName === "cdefensor-incidents" ?
+            handleIncidents(interaction, storage, controller.signal, current) :
+            handleManualTimeout(interaction, storage, config.manualTimeoutGuild, controller.signal, current);
     accessTask = task
       .catch(() => { /* An interaction failure cannot authorize an action. */ })
       .finally(() => { accessTask = undefined; accessAbort = undefined; });
@@ -171,7 +175,7 @@ export async function runGateway(
     signal.addEventListener("abort", abort, { once: true });
     report("STARTING");
     retentionTimer = setInterval(() => {
-      try { storage.purgeMemberEvents(); }
+      try { storage.purgeMemberEvents(); storage.purgeManualTimeouts(); }
       catch { setHealth("DEGRADED"); stop("STORAGE_UNAVAILABLE"); }
     }, 60_000);
     if (signal.aborted) stop(null);
