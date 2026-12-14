@@ -1,5 +1,6 @@
 import { ChannelType, PermissionFlagsBits, Routes } from "discord.js";
 import type { REST } from "discord.js";
+import { discordTimestamp } from "../discord/timestamp.js";
 import { isSnowflake } from "../identifiers.js";
 import { inspectMemberAccess, isGuildOwner } from "../permissions/access.js";
 import type { ChannelPermissionSubject } from "../permissions/access.js";
@@ -111,8 +112,8 @@ export async function inspectQuarantinePreview(rest: REST, guildId: string, chan
     let subjects: { target: ChannelPermissionSubject; bot: ChannelPermissionSubject; joinedAt: string | null } | undefined;
     const access = await inspectMemberAccess(rest, guildId, actorId, memberId, botId, signal, undefined,
       (target, bot, rawTarget) => {
-        const joined = record(rawTarget) && typeof rawTarget.joined_at === "string" ? Date.parse(rawTarget.joined_at) : NaN;
-        subjects = { target, bot, joinedAt: Number.isFinite(joined) ? new Date(joined).toISOString() : null };
+        const joined = record(rawTarget) ? rawTarget.joined_at : null;
+        subjects = { target, bot, joinedAt: joined == null ? null : discordTimestamp(joined) };
       });
     if (access.tier !== "OWNER" || access.hierarchy !== "BELOW" || !subjects) throw new Error("QUARANTINE_DENIED");
     return subjects;

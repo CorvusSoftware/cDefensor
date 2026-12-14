@@ -37,10 +37,13 @@ export async function handleQuarantinePreview(interaction: ChatInputCommandInter
         storage.discardQuarantinePlan(guildId, id);
         content = language.discarded;
       } else {
-        const live = await inspectQuarantinePreview(rest, guildId, saved.channel_id, saved.member_id, actor, bot.id, bounded);
+        const live = await inspectQuarantinePreview(rest, guildId, saved.channel_id, saved.member_id, actor, bot.id, bounded, undefined, true);
         bounded.throwIfAborted();
         if (!current()) return;
         storage.getQuarantinePlan(guildId, id);
+        if (saved.joined_at !== null && (!live.rootChannel || live.joinedAt !== saved.joined_at)) {
+          throw new Error("QUARANTINE_CONTEXT_CHANGED");
+        }
         const state = compareRestriction(saved.before, saved.planned, live.before);
         content = [id, state === "unchanged" ? language.stable : language[state], language.scope].join("\n");
       }
@@ -51,10 +54,12 @@ export async function handleQuarantinePreview(interaction: ChatInputCommandInter
           if (admin || !canEdit || storage.hasExemption(guildId, "channel", channel) ||
               storage.hasExemption(guildId, "member", member) ||
               roles.some(role => storage.hasExemption(guildId, "role", role))) throw new Error("QUARANTINE_DENIED");
-        } : undefined);
+        } : undefined, operation === "save");
       bounded.throwIfAborted();
       if (!current()) return;
-      if (operation === "save" && (!plan.targetCanSend || plan.targetCanSendAfter)) throw new Error("QUARANTINE_DENIED");
+      if (operation === "save" && (!plan.targetCanSend || plan.targetCanSendAfter || (plan.rootChannel && !plan.joinedAt))) {
+        throw new Error("QUARANTINE_DENIED");
+      }
       const saved = operation === "save" ? storage.saveQuarantinePlan(guildId, channel, member, actor, plan.before,
         Date.now(), plan.joinedAt && plan.rootChannel ? {
           joined_at: plan.joinedAt, policy_revision: storage.getMemberPolicy(guildId).policy_revision,

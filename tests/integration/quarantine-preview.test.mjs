@@ -165,8 +165,11 @@ test("v7 migration preserves guild policy and creates empty plan table", t => {
 
 async function operate(s, operation, id, rows = [], actor = owner, patch = {}) {
   const f = fixture({ rows, ...patch }), replies = [];
+  let memberReads = 0;
   const rest = { async get(path, options) {
     const value = await f.rest.get(path, options);
+    if (path === "/channels/" + channel && patch.root) value.parent_id = null;
+    if (path.endsWith("/" + member) && patch.joins) value.joined_at = patch.joins[memberReads++];
     if (path.endsWith("/roles")) {
       if (patch.admin) value[0].permissions = "8";
       if (patch.noManage) value[1].permissions = "0";
@@ -263,4 +266,26 @@ test("saving requires an actual channel-permission reduction and bot prerequisit
   const saved = await operate(s, "save", null, [], owner, { extraRoles, targetRoles: [roleA] });
   assert.match(saved, /Plan local enregistré/);
   assert.match(saved, /avant\/après: Oui \/ Non/);
+});
+
+test("saved root-channel plans require a stable membership across save and check", async t => {
+  const s = local(t);
+  const joined = "2026-03-01T10:00:00.000Z", later = "2026-03-01T10:00:00.001Z";
+  const request = (op, id, first, second = first) =>
+    operate(s, op, id, [], owner, { root: true, joins: [first, second] });
+  assert.match(await request("save", null, joined, later), /refusé/);
+  assert.match(await request("save", null, null), /refusé/);
+  assert.match(await request("save", null, "2026-02-29T10:00:00.000Z"), /refusé/);
+  const saved = await request("save", null, joined);
+  const id = saved.match(/[0-9a-f]{8}-[0-9a-f-]{27}/)?.[0];
+  assert.ok(id, saved);
+  s.restart();
+  assert.match(await request("check", id, "2026-03-01T11:00:00.000000+01:00"), /inchangée/);
+  for (const date of [later, null, "2026-02-29T10:00:00.000Z"]) {
+    assert.match(await request("check", id, date), /refusé/);
+    assert.match(await request("check", id, joined, date), /refusé/);
+  }
+  assert.match(await operate(s, "check", id, [], owner, { joins: [joined, joined] }), /refusé/);
+  assert.equal(s.storage().getQuarantinePlan(guild, id).joined_at, joined);
+  assert.match(await operate(s, "discard", id), /supprimé/);
 });
