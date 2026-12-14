@@ -3,12 +3,21 @@ import type { ChatInputCommandInteraction } from "discord.js";
 import type { openStorage } from "../persistence/storage.js";
 import { isSnowflake, isUuidV4 } from "../identifiers.js";
 import { isGuildOwner } from "../permissions/access.js";
-import { executeManualTimeout, inspectTimeoutTarget, reconcileManualTimeout } from "../enforcement/manual-timeout.js";
+import { compareManualTimeout, executeManualTimeout, inspectTimeoutTarget, reconcileManualTimeout } from "../enforcement/manual-timeout.js";
 
 const messages = {
   en: { denied: "Action unavailable or denied.", pending: "Awaiting confirmation", unknown: "Unknown outcome; never retry automatically", succeeded: "Timeout confirmed by response", failed: "Failed or expired", reconciled: "Reconciled by read-only inspection", matched: "Matching observed state", unconfirmed: "Effect not established", empty: "No unresolved actions.", next: "Next page: list with ID", requested: "Requested until", previous: "Previous until", none: "None", scope: "Manual 60-second timeout only. Verify a violation independently; a raid observation is not proof." },
   fr: { denied: "Action indisponible ou refusée.", pending: "En attente de confirmation", unknown: "Résultat incertain ; aucun rejeu automatique", succeeded: "Timeout confirmé par la réponse", failed: "Échec ou expiration", reconciled: "Réconcilié par lecture seule", matched: "État observé correspondant", unconfirmed: "Effet non établi", empty: "Aucune action non résolue.", next: "Page suivante : list avec ID", requested: "Demandé jusqu’au", previous: "Précédent jusqu’au", none: "Aucun", scope: "Timeout manuel de 60 secondes uniquement. Vérifier une infraction indépendamment ; une observation de raid ne constitue pas une preuve." },
   de: { denied: "Aktion nicht verfügbar oder verweigert.", pending: "Bestätigung ausstehend", unknown: "Ungewisser Ausgang; keine automatische Wiederholung", succeeded: "Timeout durch Antwort bestätigt", failed: "Fehlgeschlagen oder abgelaufen", reconciled: "Durch Leseprüfung abgeglichen", matched: "Passender beobachteter Zustand", unconfirmed: "Wirkung nicht belegt", empty: "Keine offenen Aktionen.", next: "Nächste Seite: list mit ID", requested: "Angefordert bis", previous: "Vorher bis", none: "Kein", scope: "Nur manueller Timeout von 60 Sekunden. Verstoß unabhängig prüfen; Raid-Beobachtung ist kein Beweis." },
+};
+
+const comparison = {
+  en: { requested: "Requested expiry observed", previous: "Previous state observed", absent: "No expiry returned",
+    different: "Different expiry observed", scope: "Read only. Outcome still unknown. An expiry does not prove who set it." },
+  fr: { requested: "Échéance demandée observée", previous: "État initial observé", absent: "Aucune échéance renvoyée",
+    different: "Échéance différente observée", scope: "Lecture seule. Résultat toujours inconnu. Une échéance ne prouve pas qui l’a fixée." },
+  de: { requested: "Angefordertes Ende festgestellt", previous: "Ausgangszustand festgestellt", absent: "Kein Endzeitpunkt angegeben",
+    different: "Abweichendes Ende festgestellt", scope: "Nur Lesezugriff. Ergebnis weiterhin ungewiss. Der Zeitpunkt belegt keine Urheberschaft." },
 };
 
 export async function handleManualTimeout(interaction: ChatInputCommandInteraction, storage: ReturnType<typeof openStorage>,
@@ -24,7 +33,7 @@ export async function handleManualTimeout(interaction: ChatInputCommandInteracti
     const member = interaction.options.getString("member");
     const verified = interaction.options.getBoolean("verified");
     if ((op === "list" ? id !== null && !isUuidV4(id) : !isUuidV4(id)) ||
-        !["list", "prepare", "confirm", "status", "reconcile"].includes(op) ||
+        !["list", "prepare", "confirm", "status", "compare", "reconcile"].includes(op) ||
         ((op === "prepare" || op === "confirm") && enabledGuild !== guildId) ||
         (op === "prepare" ? !isSnowflake(member) : member !== null) ||
         (op === "confirm" ? verified !== true : verified !== null)) throw new Error("TIMEOUT_DENIED");
@@ -42,6 +51,13 @@ export async function handleManualTimeout(interaction: ChatInputCommandInteracti
         ...(page.next_cursor ? [language.next + ": " + page.next_cursor] : []),
         language.scope,
       ].join("\n");
+    } else if (op === "compare" && isUuidV4(id)) {
+      const row = storage.getManualTimeout(guildId, id);
+      const state = await compareManualTimeout(rest, row, bounded);
+      if (!current() || !await isGuildOwner(rest, guildId, actor, bounded)) throw new Error("TIMEOUT_DENIED");
+      bounded.throwIfAborted();
+      const labels = interaction.locale === "fr" ? comparison.fr : interaction.locale === "de" ? comparison.de : comparison.en;
+      content = [id, labels[state], labels.scope].join("\n");
     } else {
       if (!isUuidV4(id)) throw new Error("TIMEOUT_DENIED");
       let row;

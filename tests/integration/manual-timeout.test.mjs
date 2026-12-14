@@ -53,11 +53,15 @@ function setup(t, reviewer = owner) {
   async function run(operation, id, options = {}) {
     replies.length = 0;
     const interaction = {
-      inGuild: () => true, guildId: guild, user: { id: options.actor ?? owner }, locale: "en",
+      inGuild: () => true, guildId: guild, user: { id: options.actor ?? owner }, locale: options.locale ?? "en",
       client: { user: { id: bot }, rest },
-      options: { getString: name => ({ operation, id, member: operation === "prepare" ? target : null })[name],
-        getBoolean: () => operation === "confirm" ? (options.verified ?? true) : null },
-      deferReply: async () => {}, editReply: async value => replies.push(value.content),
+      options: { getString: name => ({ operation, id, member: operation === "prepare" ? target : options.member ?? null })[name],
+        getBoolean: () => operation === "confirm" ? (options.verified ?? true) : options.verified ?? null },
+      deferReply: async value => { assert.equal(value.flags, 64); },
+      editReply: async value => {
+        assert.deepEqual(value.allowedMentions, { parse: [] });
+        replies.push(value.content);
+      },
     };
     await handleManualTimeout(interaction, storage, options.disabled ? undefined : guild, new AbortController().signal, () => true);
     return replies[0];
@@ -66,7 +70,7 @@ function setup(t, reviewer = owner) {
     const read = new DatabaseSync(join(directory, "cdefensor.sqlite"), { readOnly: true });
     try { return read.prepare("SELECT * FROM manual_timeouts").get(); } finally { read.close(); }
   };
-  return { directory, incident, raw, writes, run, action, storage: () => storage, lose: () => { lose = true; },
+  return { directory, incident, raw, rest, writes, run, action, storage: () => storage, lose: () => { lose = true; },
     close: () => storage.close(),
     restart: () => { storage.close(); storage = openStorage(directory); } };
 }
@@ -352,4 +356,91 @@ test("before purge timeout status respects resolution retention and preserves un
   assert.ok(!(await s.run("status", id)).includes(id));
   assert.equal(s.action().status, "succeeded");
   assert.match(await uncertain.run("status", uncertain.action().action_id), /Unknown outcome/);
+});
+
+test("compare observes an unknown timeout after restart without disclosing the target or replaying", async t => {
+  const definition = JSON.parse(readFileSync(new URL("../../apps/gateway/src/commands/cdefensor-timeout.json", import.meta.url), "utf8"));
+  assert.ok(definition.options[0].choices.some(choice => choice.value === "compare"));
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const id = s.action().action_id;
+  assert.match(await s.run("compare", id), /denied/);
+  s.lose();
+  await s.run("confirm", id);
+  const saved = s.action();
+  s.restart();
+  s.storage().purgeMemberEvents(Date.now() + 86400000);
+  const reply = await s.run("compare", id, { disabled: true });
+  assert.equal(reply, [id, "Requested expiry observed",
+    "Read only. Outcome still unknown. An expiry does not prove who set it."].join("\n"));
+  s.raw.communication_disabled_until = null;
+  assert.match(await s.run("compare", id, { locale: "fr" }), /État initial observé/);
+  const admin = new Date(Date.parse(saved.requested_until) + 3600000).toISOString();
+  s.raw.communication_disabled_until = admin;
+  assert.match(await s.run("compare", id, { locale: "de" }), /Abweichendes Ende/);
+  assert.equal(s.raw.communication_disabled_until, admin);
+  assert.deepEqual(s.action(), saved);
+  assert.equal(s.writes.length, 1);
+});
+
+test("compare distinguishes a cleared expiry from the prior expired value without resolving", async t => {
+  const s = setup(t);
+  s.raw.communication_disabled_until = new Date(Date.now() - 500).toISOString();
+  await s.run("prepare", s.incident);
+  const id = s.action().action_id;
+  s.lose();
+  await s.run("confirm", id);
+  const saved = s.action();
+  t.mock.method(Date, "now", () => Date.parse(saved.requested_until) + 60001);
+  s.raw.communication_disabled_until = null;
+  assert.match(await s.run("compare", id), /No expiry returned/);
+  assert.deepEqual(s.action(), saved);
+  await s.run("reconcile", id);
+  assert.equal(s.action().status, "reconciled");
+  assert.match(await s.run("compare", id), /denied/);
+  assert.equal(s.writes.length, 1);
+});
+
+test("compare refuses invalid options, unstable evidence, rejoin and ownership transfer", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const id = s.action().action_id;
+  s.lose();
+  await s.run("confirm", id);
+  const saved = s.action();
+  for (const options of [{ actor: "11" }, { member: target }, { verified: true }, { verified: false }]) {
+    assert.match(await s.run("compare", id, options), /denied/);
+  }
+  const get = s.rest.get;
+  for (const change of [{ communication_disabled_until: null }, { roles: ["100"] },
+    { joined_at: new Date(Date.parse(saved.joined_at) + 1).toISOString() }, { user: { id: "77" } },
+    { communication_disabled_until: "invalid" }, { owner_id: "11" }]) {
+    let calls = 0;
+    s.rest.get = async (path, options) => {
+      const row = await get(path, options);
+      return ++calls === (change.owner_id ? 4 : 3) ? { ...row, ...change } : row;
+    };
+    assert.equal(await s.run("compare", id), "Action unavailable or denied.");
+  }
+  assert.deepEqual(s.action(), saved);
+  assert.equal(s.writes.length, 1);
+});
+
+test("compare rejects calendar rollover and accepts Discord offsets and microseconds", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2026-03-01T10:00:00.000Z"));
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const id = s.action().action_id;
+  s.lose();
+  await s.run("confirm", id);
+  const saved = s.action();
+  s.raw.communication_disabled_until = "2026-02-29T10:01:00.000Z";
+  assert.match(await s.run("compare", id), /denied/);
+  s.raw.communication_disabled_until = "2026-03-01T11:01:00.000000+01:00";
+  s.raw.joined_at = "2026-02-29T09:59:59.000Z";
+  assert.match(await s.run("compare", id), /denied/);
+  s.raw.joined_at = "2026-03-01T09:59:59.000000+00:00";
+  assert.match(await s.run("compare", id), /Requested expiry observed/);
+  assert.deepEqual(s.action(), saved);
+  assert.equal(s.writes.length, 1);
 });

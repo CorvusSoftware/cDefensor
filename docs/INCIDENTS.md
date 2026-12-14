@@ -64,6 +64,18 @@ L'opération list de cdefensor-timeout retrouve les actions pending non expirée
 
 Les tests SIGKILL utilisent un vrai processus enfant et une base SQLite temporaire ; le transport Discord est simulé, avec un fichier témoin de l'effet après le point de persistance unknown. Ils couvrent l'arrêt avant et après effet, la reprise de réservation et la réconciliation. Une modification admin discordante ne peut pas être écrasée par cette réconciliation en lecture seule. La course entre dernière lecture et PATCH initial reste impossible à éliminer avec cette API ; aucune validation réelle ni garantie de résistance à une panne matérielle n'est revendiquée.
 
+### Comparer un timeout au résultat inconnu
+
+Après enregistrement de la commande mise à jour, le propriétaire peut utiliser `/cdefensor-timeout operation:compare id:<UUID>` avec l’UUID d’une action `unknown` obtenu via `list` ou `/cdefensor-audit filter:unknown`. Omettre `verified` et `member`. La comparaison reste disponible après désactivation des sanctions ou expiration de l’incident source.
+
+Le Gateway vérifie le propriétaire avant et après deux lectures du membre sur Discord. Il refuse la comparaison si l’adhésion diffère de celle enregistrée, si le membre est inaccessible ou si les rôles ou l’échéance changent entre les lectures. La réponse éphémère contient l’UUID et le résultat, sans identifiant de cible ni date brute. Les dates impossibles sont refusées avant comparaison. Les horodatages Discord sont comparés à la milliseconde après conversion en UTC.
+
+- **Échéance demandée observée** indique une correspondance avec la demande envoyée.
+- **État initial observé** indique une correspondance avec l’état avant la demande, y compris si aucune échéance n’était définie.
+- **Aucune échéance renvoyée** indique que Discord renvoie une valeur nulle alors qu’une échéance antérieure était enregistrée.
+- **Échéance différente observée** indique une autre date.
+
+Une date peut déjà être passée. La lecture ne prouve ni l’auteur ni le succès de la sanction. L’opération `status` affiche le journal local, `compare` laisse l’action ouverte et `reconcile` peut la clôturer selon les conditions de réconciliation. Aucune de ces opérations ne rejoue la sanction.
 
 ## Consultation commune de l'audit local (M03)
 

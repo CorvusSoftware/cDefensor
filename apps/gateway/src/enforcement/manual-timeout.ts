@@ -10,7 +10,13 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function date(value: unknown): string {
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) throw new Error("TIMEOUT_CONTEXT_CHANGED");
+  // Check the local calendar day before applying the offset. Date.parse rolls invalid days forward.
+  if (typeof value !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) ||
+      new Date(value.slice(0, 10)).toISOString().slice(0, 10) !== value.slice(0, 10)) {
+    throw new Error("TIMEOUT_CONTEXT_CHANGED");
+  }
   return new Date(value).toISOString();
 }
 function snapshot(value: unknown, memberId: string, joinedAt: string) {
@@ -64,6 +70,24 @@ export async function executeManualTimeout(rest: REST, storage: Storage, row: Ti
     if (snapshot(result, row.member_id, row.joined_at).until !== claimed.requested_until) return claimed;
   } catch { return claimed; }
   return storage.finishManualTimeout(row.guild_id, row.action_id, "succeeded", "MATCHED", actor);
+}
+
+export async function compareManualTimeout(rest: REST, row: TimeoutAction, signal: AbortSignal) {
+  if (row.status !== "unknown" || row.requested_until === null ||
+      date(row.requested_until) !== row.requested_until ||
+      (row.previous_until !== null && date(row.previous_until) !== row.previous_until)) {
+    throw new Error("TIMEOUT_UNAVAILABLE");
+  }
+  const route = Routes.guildMember(row.guild_id, row.member_id);
+  const read = async () => snapshot(await rest.get(route, { signal }), row.member_id, row.joined_at);
+  const first = await read();
+  signal.throwIfAborted();
+  const second = await read();
+  signal.throwIfAborted();
+  if (first.until !== second.until || first.roles !== second.roles) throw new Error("TIMEOUT_CONTEXT_CHANGED");
+  if (second.until === row.requested_until) return "requested" as const;
+  if (second.until === row.previous_until) return "previous" as const;
+  return second.until === null ? "absent" as const : "different" as const;
 }
 
 export async function reconcileManualTimeout(rest: REST, storage: Storage, row: TimeoutAction,
