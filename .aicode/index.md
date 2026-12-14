@@ -23,3 +23,5 @@ PR #42 fusionnée, CI push et PR réussies. M03 reste ouvert. Dans cdefensor-rol
 PR #43 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Pour les ajouts sensibles, context-member affiche l’UUID de l’incident d’arrivée du bot à serveur, membre, date d’arrivée et révision identiques. Lecture privée sans stockage supplémentaire. 192 tests locaux réussis avec Discord simulé.
 
 PR #44 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Le délai global de 1 000 ms entre démarrages de cdefensor-audit et cdefensor-role-audit couvre aussi cdefensor-incidents operation:audit. Les autres opérations sur les incidents restent hors de ce délai. 193 tests locaux réussis avec Discord simulé.
+
+PR #45 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. À chaque ouverture de la base métier, le Gateway exige secure_delete = ON et journal_size_limit = 0. Le nettoyage du WAL dépend de sa réinitialisation, sans délai garanti. 196 tests locaux réussis avec Discord simulé.

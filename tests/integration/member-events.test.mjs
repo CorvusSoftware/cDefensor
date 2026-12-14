@@ -168,3 +168,49 @@ test("a full member journal reclaims only expired slots before the periodic purg
   assert.equal(rows(directory).length, 10000);
   assert.equal(rows(directory)[0].member_id, "2");
 });
+
+test("expired member data leaves SQLite pages after checkpoint without affecting live rows", t => {
+  const { storage, directory } = setup(t);
+  const path = join(directory, "cdefensor.sqlite");
+  const expired = event({ occurred_at: new Date(now - 60000).toISOString() });
+  const live = event();
+  storage.recordMemberJoined(expired, now);
+  storage.recordMemberJoined(live, now);
+  const db = new DatabaseSync(path);
+  try {
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(FULL)");
+    assert.equal(checkpoint.get().busy, 0);
+    assert.ok(readFileSync(path).includes(expired.event_id));
+    storage.purgeMemberEvents(now - 60000 + 86400000);
+    assert.equal(checkpoint.get().busy, 0);
+    const pages = readFileSync(path);
+    assert.ok(pages.includes(live.event_id));
+    assert.ok(!pages.includes(expired.event_id));
+  } finally { db.close(); }
+  storage.close();
+  const reopened = openStorage(directory);
+  try { assert.deepEqual(rows(directory).map(row => row.event_id), [live.event_id]); }
+  finally { reopened.close(); }
+});
+
+test("WAL drops stale frames on reuse after a reader releases its snapshot", t => {
+  const { storage, directory } = setup(t);
+  const path = join(directory, "cdefensor.sqlite");
+  const reader = new DatabaseSync(path);
+  try {
+    const expired = event();
+    storage.recordMemberJoined(expired, now);
+    reader.exec("BEGIN");
+    const count = reader.prepare("SELECT count(*) AS n FROM member_events");
+    assert.equal(count.get().n, 1);
+    storage.purgeMemberEvents(now + 86400000);
+    assert.equal(count.get().n, 1);
+    assert.equal(rows(directory).length, 0);
+    assert.ok(readFileSync(path + "-wal").includes(expired.event_id));
+    reader.exec("COMMIT");
+    assert.equal(reader.prepare("PRAGMA wal_checkpoint(RESTART)").get().busy, 0);
+    storage.registerGuild("42");
+    assert.ok(!readFileSync(path + "-wal").includes(expired.event_id));
+    assert.ok(storage.hasGuild("42"));
+  } finally { reader.close(); }
+});
