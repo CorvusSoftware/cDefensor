@@ -34,7 +34,9 @@ function readOverwrite(raw: unknown, guildId: string, channelId: string, memberI
   return before;
 }
 
-export function previewSendRestriction(raw: unknown, guildId: string, channelId: string, memberId: string) {
+export function previewSendRestriction(raw: unknown, guildId: string, channelId: string, memberId: string): {
+  before: Overwrite; planned: NonNullable<Overwrite>; previous: "allow" | "deny" | "absent"; changed: boolean;
+} {
   const before = readOverwrite(raw, guildId, channelId, memberId);
   const allow = BigInt(before?.allow ?? "0");
   const deny = BigInt(before?.deny ?? "0");
@@ -51,8 +53,8 @@ export async function inspectQuarantinePreview(rest: REST, guildId: string, chan
   const access = await inspectMemberAccess(rest, guildId, actorId, memberId, botId, signal);
   if (access.tier !== "OWNER" || access.hierarchy !== "BELOW") throw new Error("QUARANTINE_DENIED");
   const first = previewSendRestriction(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId);
-  if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
   const second = previewSendRestriction(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId);
+  if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
   signal.throwIfAborted();
   if (first.before?.allow !== second.before?.allow || first.before?.deny !== second.before?.deny) {
     throw new Error("QUARANTINE_CONTEXT_CHANGED");
