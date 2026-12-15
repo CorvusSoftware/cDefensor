@@ -444,3 +444,62 @@ test("compare rejects calendar rollover and accepts Discord offsets and microsec
   assert.deepEqual(s.action(), saved);
   assert.equal(s.writes.length, 1);
 });
+
+for (const stage of ["prepare", "confirm"]) {
+  test(stage + " refuses changed role permissions, hierarchy or bot membership before a timeout", async t => {
+    const s = setup(t);
+    s.raw.roles = ["101"];
+    let change = "none", reads = 0;
+    const get = s.rest.get;
+    s.rest.get = async (path, options) => {
+      const row = await get(path, options);
+      if (path.endsWith("/roles")) {
+        reads++;
+        const roles = [...structuredClone(row), { id: "101", position: 1, permissions: "0" },
+          { id: "102", position: 4, permissions: "1099511627776" }];
+        if (reads === 2) {
+          if (change === "permission") roles[1].permissions = "0";
+          if (change === "admin") roles[2].permissions = "8";
+          if (change === "position") roles[2].position = 5;
+          if (change === "mask") roles[2].permissions = "1024";
+        }
+        return roles;
+      }
+      if (path.endsWith("/" + bot) && reads === 2 && change === "bot") return { ...row, roles: ["102"] };
+      return row;
+    };
+    if (stage === "confirm") await s.run("prepare", s.incident);
+    const before = s.action();
+    const id = stage === "confirm" ? before.action_id : s.incident;
+    for (change of ["permission", "admin", "position", "mask", "bot"]) {
+      reads = 0;
+      assert.match(await s.run(stage, id), /denied/, change);
+      assert.deepEqual(s.action(), before);
+      assert.equal(s.writes.length, 0);
+    }
+    change = "none";
+    reads = 0;
+    await s.run(stage, id);
+    assert.equal(s.action().status, stage === "confirm" ? "succeeded" : "pending");
+    assert.equal(s.writes.length, stage === "confirm" ? 1 : 0);
+  });
+}
+
+test("an exemption added during the final member read prevents timeout dispatch", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const pending = s.action();
+  const get = s.rest.get;
+  let reads = 0;
+  s.rest.get = async (path, options) => {
+    const row = await get(path, options);
+    if (path.endsWith("/" + target) && ++reads === 3) {
+      s.storage().setExemption(guild, "member", target, true);
+    }
+    return row;
+  };
+  assert.match(await s.run("confirm", pending.action_id), /denied/);
+  assert.equal(reads, 3);
+  assert.deepEqual(s.action(), pending);
+  assert.equal(s.writes.length, 0);
+});

@@ -2,7 +2,7 @@ import { DiscordAPIError, Routes } from "discord.js";
 import type { REST } from "discord.js";
 import type { openStorage } from "../persistence/storage.js";
 import type { TimeoutAction } from "../persistence/manual-timeouts.js";
-import { inspectMemberAccess, isGuildOwner } from "../permissions/access.js";
+import { inspectMemberAccess, isGuildOwner, samePermissionSubject, type PermissionSubject } from "../permissions/access.js";
 import { discordTimestamp } from "../discord/timestamp.js";
 import { isSnowflake } from "../identifiers.js";
 
@@ -21,17 +21,29 @@ function snapshot(value: unknown, memberId: string, joinedAt: string) {
 export async function inspectTimeoutTarget(rest: REST, storage: Storage, guildId: string,
   actor: string, bot: string, memberId: string, joinedAt: string, signal: AbortSignal) {
   if (!await isGuildOwner(rest, guildId, actor, signal)) throw new Error("TIMEOUT_DENIED");
-  let inspected: ReturnType<typeof snapshot> | undefined;
-  const access = await inspectMemberAccess(rest, guildId, actor, memberId, bot, signal, (roles, raw) => {
-    inspected = snapshot(raw, memberId, joinedAt);
-    return storage.hasExemption(guildId, "member", memberId) ||
-      roles.some(id => storage.hasExemption(guildId, "role", id));
-  });
-  if (access.tier !== "OWNER" || access.timeout !== "PREREQUISITES_MET" || !inspected ||
-      !await isGuildOwner(rest, guildId, actor, signal)) throw new Error("TIMEOUT_DENIED");
+  const exempt = (roles: readonly string[]) => storage.hasExemption(guildId, "member", memberId) ||
+    roles.some(id => storage.hasExemption(guildId, "role", id));
+  async function inspect() {
+    let subjects: { target: PermissionSubject; client: PermissionSubject; until: string | null } | undefined;
+    const access = await inspectMemberAccess(rest, guildId, actor, memberId, bot, signal, exempt,
+      (target, client, raw) => {
+        subjects = { target, client, until: snapshot(raw, memberId, joinedAt).until };
+      });
+    if (access.tier !== "OWNER" || access.timeout !== "PREREQUISITES_MET" || !subjects) {
+      throw new Error("TIMEOUT_DENIED");
+    }
+    return subjects;
+  }
+  const first = await inspect();
+  const second = await inspect();
+  if (!samePermissionSubject(first.target, second.target) || !samePermissionSubject(first.client, second.client) ||
+      first.until !== second.until || !await isGuildOwner(rest, guildId, actor, signal)) {
+    throw new Error("TIMEOUT_CONTEXT_CHANGED");
+  }
   const latest = snapshot(await rest.get(Routes.guildMember(guildId, memberId), { signal }), memberId, joinedAt);
   signal.throwIfAborted();
-  if (latest.roles !== inspected.roles || latest.until !== inspected.until ||
+  if (latest.roles !== [...second.target.roleIds].sort().join(",") || latest.until !== second.until ||
+      exempt(second.target.roleIds) ||
       (latest.until !== null && Date.parse(latest.until) > Date.now())) throw new Error("TIMEOUT_CONTEXT_CHANGED");
   return latest.until;
 }
