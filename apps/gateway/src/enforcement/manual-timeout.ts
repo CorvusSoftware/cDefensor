@@ -1,4 +1,4 @@
-import { DiscordAPIError, Routes } from "discord.js";
+import { DiscordAPIError, RESTJSONErrorCodes, Routes } from "discord.js";
 import type { REST } from "discord.js";
 import type { openStorage } from "../persistence/storage.js";
 import type { TimeoutAction } from "../persistence/manual-timeouts.js";
@@ -10,12 +10,14 @@ type Storage = ReturnType<typeof openStorage>;
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function snapshot(value: unknown, memberId: string, joinedAt: string) {
+function snapshot(value: unknown, memberId: string, expectedJoin?: string) {
   if (!record(value) || !record(value.user) || value.user.id !== memberId || (value.user.bot !== undefined && value.user.bot !== false) ||
-      discordTimestamp(value.joined_at) !== joinedAt || !Array.isArray(value.roles) ||
+      !Array.isArray(value.roles) ||
       value.roles.length > 250 || !value.roles.every(isSnowflake)) throw new Error("TIMEOUT_CONTEXT_CHANGED");
+  const joined = discordTimestamp(value.joined_at);
+  if (expectedJoin !== undefined && joined !== expectedJoin) throw new Error("TIMEOUT_CONTEXT_CHANGED");
   const until = value.communication_disabled_until === null ? null : discordTimestamp(value.communication_disabled_until);
-  return { until, roles: [...value.roles].sort().join(",") };
+  return { joined, until, roles: [...value.roles].sort().join(",") };
 }
 
 export async function inspectTimeoutTarget(rest: REST, storage: Storage, guildId: string,
@@ -75,19 +77,35 @@ export async function executeManualTimeout(rest: REST, storage: Storage, row: Ti
   return storage.finishManualTimeout(row.guild_id, row.action_id, "succeeded", "MATCHED", actor);
 }
 
-export async function compareManualTimeout(rest: REST, row: TimeoutAction, signal: AbortSignal) {
+async function stableTimeoutSnapshot(rest: REST, row: TimeoutAction, signal: AbortSignal) {
   if (row.status !== "unknown" || row.requested_until === null ||
       discordTimestamp(row.requested_until) !== row.requested_until ||
       (row.previous_until !== null && discordTimestamp(row.previous_until) !== row.previous_until)) {
     throw new Error("TIMEOUT_UNAVAILABLE");
   }
   const route = Routes.guildMember(row.guild_id, row.member_id);
-  const read = async () => snapshot(await rest.get(route, { signal }), row.member_id, row.joined_at);
+  async function read() {
+    try {
+      return snapshot(await rest.get(route, { signal }), row.member_id);
+    } catch (error) {
+      if (error instanceof DiscordAPIError && error.status === 404 &&
+          error.code === RESTJSONErrorCodes.UnknownMember) return null;
+      throw error;
+    }
+  }
   const first = await read();
   signal.throwIfAborted();
   const second = await read();
   signal.throwIfAborted();
-  if (first.until !== second.until || first.roles !== second.roles) throw new Error("TIMEOUT_CONTEXT_CHANGED");
+  if (first?.joined !== second?.joined || first?.until !== second?.until || first?.roles !== second?.roles) {
+    throw new Error("TIMEOUT_CONTEXT_CHANGED");
+  }
+  return second;
+}
+
+export async function compareManualTimeout(rest: REST, row: TimeoutAction, signal: AbortSignal) {
+  const second = await stableTimeoutSnapshot(rest, row, signal);
+  if (!second || second.joined !== row.joined_at) throw new Error("TIMEOUT_CONTEXT_CHANGED");
   if (second.until === row.requested_until) return "requested" as const;
   if (second.until === row.previous_until) return "previous" as const;
   return second.until === null ? "absent" as const : "different" as const;
@@ -96,20 +114,13 @@ export async function compareManualTimeout(rest: REST, row: TimeoutAction, signa
 export async function reconcileManualTimeout(rest: REST, storage: Storage, row: TimeoutAction,
   actor: string, signal: AbortSignal, current: () => boolean) {
   if (row.status !== "unknown" || row.requested_until === null) return row;
-  const requested = Date.parse(row.requested_until);
-  let matched = false;
-  try {
-    const raw = await rest.get(Routes.guildMember(row.guild_id, row.member_id), { signal });
-    // A verified rejoin is not evidence that the earlier mutation took effect.
-    if (!record(raw) || !record(raw.user) || raw.user.id !== row.member_id) throw new Error("TIMEOUT_CONTEXT_CHANGED");
-    const joined = discordTimestamp(raw.joined_at);
-    if (joined === row.joined_at) matched = snapshot(raw, row.member_id, row.joined_at).until === row.requested_until;
-  } catch (error) {
-    if (!(error instanceof DiscordAPIError && error.status === 404)) throw error;
-  }
+  const graceEnds = Date.parse(row.requested_until) + 60000;
+  const started = Date.now();
+  const observed = await stableTimeoutSnapshot(rest, row, signal);
+  const matched = observed?.joined === row.joined_at && observed.until === row.requested_until;
   if (!await isGuildOwner(rest, row.guild_id, actor, signal)) throw new Error("TIMEOUT_DENIED");
   signal.throwIfAborted();
   if (!current()) throw new Error("TIMEOUT_CONTEXT_CHANGED");
-  if (!matched && Date.now() < requested + 60000) return row;
+  if (!matched && (started < graceEnds || Date.now() < graceEnds)) return row;
   return storage.finishManualTimeout(row.guild_id, row.action_id, "reconciled", matched ? "MATCHED" : "UNCONFIRMED", actor);
 }
