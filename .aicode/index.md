@@ -37,3 +37,5 @@ PR #49 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. cdefens
 PR #50 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. cdefensor-timeout operation:compare examine les actions unknown sans mutation ni réconciliation. Dates impossibles refusées. 210 tests locaux réussis avec Discord simulé. Commande mise à jour à enregistrer avant utilisation réelle.
 
 PR #51 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Validation commune des dates Discord pour les restrictions et timeouts, comparaison à la milliseconde. Save et check relisent les sujets. Check refuse une adhésion différente pour les plans liés à une arrivée. 212 tests locaux réussis avec Discord simulé.
+
+PR #52 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Préparation et confirmation des timeouts manuels avec double contrôle des accès et dernière vérification des exemptions avant écriture. 215 tests locaux réussis avec Discord simulé.

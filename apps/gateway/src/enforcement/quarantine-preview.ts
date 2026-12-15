@@ -2,8 +2,8 @@ import { ChannelType, PermissionFlagsBits, Routes } from "discord.js";
 import type { REST } from "discord.js";
 import { discordTimestamp } from "../discord/timestamp.js";
 import { isSnowflake } from "../identifiers.js";
-import { inspectMemberAccess, isGuildOwner } from "../permissions/access.js";
-import type { ChannelPermissionSubject } from "../permissions/access.js";
+import { inspectMemberAccess, isGuildOwner, samePermissionSubject } from "../permissions/access.js";
+import type { PermissionSubject } from "../permissions/access.js";
 
 export type Overwrite = { allow: string; deny: string } | null;
 type ChannelOverwrite = NonNullable<Overwrite> & { type: 0 | 1 };
@@ -67,7 +67,7 @@ function has(permissions: bigint, bits: bigint): boolean {
 
 // Evaluate channel overwrite precedence for the narrowly scoped text-channel plan.
 function channelPermissions(overwrites: Map<string, ChannelOverwrite>, guildId: string,
-  memberId: string, subject: ChannelPermissionSubject, individual: Overwrite): bigint {
+  memberId: string, subject: PermissionSubject, individual: Overwrite): bigint {
   let permissions = subject.permissions;
   if (has(permissions, PermissionFlagsBits.Administrator)) return permissions;
   const everyone = overwrites.get(guildId);
@@ -86,7 +86,7 @@ function channelPermissions(overwrites: Map<string, ChannelOverwrite>, guildId: 
 }
 
 function assess(raw: unknown, guildId: string, channelId: string, memberId: string, botId: string,
-  target: ChannelPermissionSubject, bot: ChannelPermissionSubject) {
+  target: PermissionSubject, bot: PermissionSubject) {
   const overwrites = readOverwrites(raw, guildId, channelId, memberId);
   const plan = planSendRestriction(memberOverwrite(overwrites, memberId));
   const viewSend = PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages;
@@ -109,7 +109,7 @@ export async function inspectQuarantinePreview(rest: REST, guildId: string, chan
   if (![guildId, channelId, memberId, actorId, botId].every(isSnowflake)) throw new Error("INVALID_QUARANTINE_CONTEXT");
   if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
   async function readSubjects() {
-    let subjects: { target: ChannelPermissionSubject; bot: ChannelPermissionSubject; joinedAt: string | null } | undefined;
+    let subjects: { target: PermissionSubject; bot: PermissionSubject; joinedAt: string | null } | undefined;
     const access = await inspectMemberAccess(rest, guildId, actorId, memberId, botId, signal, undefined,
       (target, bot, rawTarget) => {
         const joined = record(rawTarget) ? rawTarget.joined_at : null;
@@ -121,11 +121,8 @@ export async function inspectQuarantinePreview(rest: REST, guildId: string, chan
   const initial = await readSubjects();
   const first = assess(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId, botId, initial.target, initial.bot);
   const subjects = recheckSubjects ? await readSubjects() : initial;
-  const sameSubject = (a: ChannelPermissionSubject, b: ChannelPermissionSubject) =>
-    a.permissions === b.permissions && a.roleIds.length === b.roleIds.length &&
-    [...a.roleIds].sort().join(",") === [...b.roleIds].sort().join(",");
-  if (initial.joinedAt !== subjects.joinedAt || !sameSubject(initial.target, subjects.target) ||
-      !sameSubject(initial.bot, subjects.bot)) throw new Error("QUARANTINE_CONTEXT_CHANGED");
+  if (initial.joinedAt !== subjects.joinedAt || !samePermissionSubject(initial.target, subjects.target) ||
+      !samePermissionSubject(initial.bot, subjects.bot)) throw new Error("QUARANTINE_CONTEXT_CHANGED");
   const second = assess(await rest.get(Routes.channel(channelId), { signal }), guildId, channelId, memberId, botId, subjects.target, subjects.bot);
   if (!await isGuildOwner(rest, guildId, actorId, signal)) throw new Error("QUARANTINE_DENIED");
   signal.throwIfAborted();
