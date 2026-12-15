@@ -39,3 +39,5 @@ PR #50 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. cdefens
 PR #51 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Validation commune des dates Discord pour les restrictions et timeouts, comparaison à la milliseconde. Save et check relisent les sujets. Check refuse une adhésion différente pour les plans liés à une arrivée. 212 tests locaux réussis avec Discord simulé.
 
 PR #52 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Préparation et confirmation des timeouts manuels avec double contrôle des accès et dernière vérification des exemptions avant écriture. 215 tests locaux réussis avec Discord simulé.
+
+PR #53 fusionnée, Wiki et Foundation checks réussis. M03 reste ouvert. Réconciliation des timeouts par double lecture sans rejeu. Les observations discordantes laissent le résultat inconnu. UNCONFIRMED exige des lectures après le délai de grâce. 218 tests locaux réussis avec Discord simulé.

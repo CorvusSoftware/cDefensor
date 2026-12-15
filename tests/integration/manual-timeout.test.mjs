@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { openStorage } from "../../apps/gateway/dist/persistence/storage.js";
 import { handleManualTimeout } from "../../apps/gateway/dist/commands/manual-timeout.js";
@@ -289,6 +290,95 @@ for (const mode of ["before", "after"]) {
     assert.equal(s.writes.length, 0);
   });
 }
+
+test("reconciliation keeps conflicting observations unknown even after expiry", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const id = s.action().action_id;
+  s.lose();
+  await s.run("confirm", id);
+  const saved = s.action();
+  const get = s.rest.get;
+  const rejoined = new Date(Date.parse(saved.joined_at) + 1000).toISOString();
+  t.mock.method(Date, "now", () => Date.parse(saved.requested_until) + 60000);
+  for (const change of [{ communication_disabled_until: null }, { roles: ["100"] },
+    { joined_at: rejoined }, { user: { id: "77" } }, { joined_at: "invalid" }]) {
+    let reads = 0;
+    s.rest.get = async (path, options) => {
+      const row = await get(path, options);
+      return path.endsWith("/" + target) && ++reads === 2 ? { ...row, ...change } : row;
+    };
+    assert.match(await s.run("reconcile", id), /denied/);
+    assert.deepEqual(s.action(), saved);
+  }
+  s.rest.get = get;
+  s.raw.joined_at = rejoined;
+  await s.run("reconcile", id);
+  assert.equal(s.action().outcome, "UNCONFIRMED");
+  assert.equal(s.writes.length, 1);
+});
+
+test("crossing the grace deadline during owner verification requires fresh observations", async t => {
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const id = s.action().action_id;
+  s.lose();
+  await s.run("confirm", id);
+  const saved = s.action();
+  s.raw.communication_disabled_until = null;
+  const deadline = Date.parse(saved.requested_until) + 60000;
+  let now = deadline - 1;
+  t.mock.method(Date, "now", () => now);
+  const get = s.rest.get;
+  let reads = 0;
+  s.rest.get = async (path, options) => {
+    if (path.endsWith("/" + target)) reads++;
+    if (path === "/guilds/" + guild && reads === 2) now = deadline;
+    return get(path, options);
+  };
+  await s.run("reconcile", id);
+  assert.equal(now, deadline);
+  assert.deepEqual(s.action(), saved);
+  await s.run("reconcile", id);
+  assert.equal(s.action().outcome, "UNCONFIRMED");
+  assert.equal(s.writes.length, 1);
+});
+
+test("only two Unknown Member responses establish absence after the grace period", async t => {
+  const require = createRequire(new URL("../../apps/gateway/package.json", import.meta.url));
+  const { DiscordAPIError, RESTJSONErrorCodes } = require("discord.js");
+  const s = setup(t);
+  await s.run("prepare", s.incident);
+  const id = s.action().action_id;
+  s.lose();
+  await s.run("confirm", id);
+  const saved = s.action();
+  const get = s.rest.get;
+  const missing = RESTJSONErrorCodes.UnknownMember;
+  let codes = [missing, missing];
+  s.rest.get = async (path, options) => {
+    if (path.endsWith("/" + target)) {
+      const code = codes.shift();
+      if (code) throw new DiscordAPIError({ message: "missing", code }, code, 404, "GET", path, {});
+    }
+    return get(path, options);
+  };
+  const deadline = Date.parse(saved.requested_until) + 60000;
+  let now = deadline - 1;
+  t.mock.method(Date, "now", () => now);
+  await s.run("reconcile", id);
+  assert.deepEqual(s.action(), saved);
+  now = deadline;
+  for (codes of [[missing, null], [null, missing], [RESTJSONErrorCodes.UnknownGuild, missing]]) {
+    assert.match(await s.run("reconcile", id), /denied/);
+    assert.deepEqual(s.action(), saved);
+  }
+  codes = [missing, missing];
+  await s.run("reconcile", id);
+  assert.equal(codes.length, 0);
+  assert.equal(s.action().outcome, "UNCONFIRMED");
+  assert.equal(s.writes.length, 1);
+});
 
 test("administrative timeout change after lost response is never overwritten by reconciliation", async t => {
   const s = setup(t);

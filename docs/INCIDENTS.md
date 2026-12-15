@@ -66,6 +66,10 @@ Les lectures appliquent les mêmes bornes que la purge. Au-delà de 120 secondes
 
 L'opération list de cdefensor-timeout retrouve les actions pending non expirées et unknown, même si l'activation du timeout a été retirée ou l'incident source purgé. Sans ID, première page de cinq actions, ordonnée par date de préparation puis UUID ; l'ID de curseur fourni permet de lire la page suivante dans le même serveur. Le curseur doit encore exister, sinon recommencer sans ID. Le propriétaire est revérifié avant la réponse ; les opérations status affichent aussi les états précédent et demandé. Aucun rejeu et aucune mutation Discord pendant list/status/reconcile.
 
+Pour clôturer une action `unknown`, `reconcile` exige deux lectures concordantes du membre. Si l’identité, la date d’arrivée, les rôles ou l’échéance divergent, l’action reste ouverte, même après expiration. Seules deux réponses HTTP 404 avec le code Discord `10007` (Unknown Member) établissent l’absence. Toute autre erreur laisse le résultat inconnu.
+
+Une échéance identique à celle demandée sur l’adhésion d’origine permet de conclure `MATCHED`. Pour une autre échéance, une nouvelle adhésion stable ou une absence confirmée, les deux lectures doivent commencer au moins 60 secondes après l’échéance demandée pour conclure `UNCONFIRMED`. Aucune sanction n’est rejouée.
+
 Les tests SIGKILL utilisent un vrai processus enfant et une base SQLite temporaire ; le transport Discord est simulé, avec un fichier témoin de l'effet après le point de persistance unknown. Ils couvrent l'arrêt avant et après effet, la reprise de réservation et la réconciliation. Une modification admin discordante ne peut pas être écrasée par cette réconciliation en lecture seule. La course entre dernière lecture et PATCH initial reste impossible à éliminer avec cette API ; aucune validation réelle ni garantie de résistance à une panne matérielle n'est revendiquée.
 
 ### Comparer un timeout au résultat inconnu
